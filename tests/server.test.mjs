@@ -1,0 +1,60 @@
+// Gemini proxy tests with a fake fetch (no API key or network needed).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { describeWithGemini } from '../server/gemini.js';
+
+const realFetch = globalThis.fetch;
+const reply = (status, body) => ({ ok: status < 300, status, json: async () => body, text: async () => JSON.stringify(body) });
+const req = { kind: 'intro', draft: "Someone new is on your left. I'll call them Person A. They look happy.", image: 'BASE64', people: [{ label: 'A', position: 'on your left', emotion: 'happy', cues: [], color: 'blue' }] };
+
+test('sends image + prompt, parses text, strips markdown', async (t) => {
+  let sent;
+  globalThis.fetch = async (url, opts) => { sent = { url, opts, body: JSON.parse(opts.body) }; return reply(200, { candidates: [{ content: { parts: [{ text: '**Person A**, on your left,\n looks happy and is waving at you.' }] } }] }); };
+  t.after(() => (globalThis.fetch = realFetch));
+  const out = await describeWithGemini(req, { apiKey: 'k' });
+  assert.equal(out.text, 'Person A, on your left, looks happy and is waving at you.');
+  assert.match(sent.url, /models\/gemini-3\.5-flash-lite:generateContent$/);
+  assert.equal(sent.opts.headers['x-goog-api-key'], 'k');
+  const parts = sent.body.contents[0].parts;
+  assert.match(parts[0].text, /Person A: on your left; on-device reading: happy; wearing blue/);
+  assert.deepEqual(parts[1], { inlineData: { mimeType: 'image/jpeg', data: 'BASE64' } });
+  assert.equal(sent.body.generationConfig.thinkingConfig.thinkingLevel, 'minimal');
+});
+
+test('retries without thinkingConfig if the model rejects it', async (t) => {
+  const bodies = [];
+  globalThis.fetch = async (_u, opts) => {
+    const b = JSON.parse(opts.body);
+    bodies.push(b);
+    return b.generationConfig.thinkingConfig ? reply(400, { error: { message: 'thinking_level minimal is not supported' } }) : reply(200, { candidates: [{ content: { parts: [{ text: 'ok' }] } }] });
+  };
+  t.after(() => (globalThis.fetch = realFetch));
+  assert.equal((await describeWithGemini(req, { apiKey: 'k' })).text, 'ok');
+  assert.equal(bodies.length, 2);
+});
+
+test('ignores thought parts; errors are clear', async (t) => {
+  globalThis.fetch = async () => reply(200, { candidates: [{ content: { parts: [{ text: 'thinking...', thought: true }, { text: 'Answer.' }] } }] });
+  t.after(() => (globalThis.fetch = realFetch));
+  assert.equal((await describeWithGemini(req, { apiKey: 'k' })).text, 'Answer.');
+  await assert.rejects(describeWithGemini(req, {}), /GEMINI_API_KEY is not set/);
+  globalThis.fetch = async () => reply(429, { error: 'quota' });
+  await assert.rejects(describeWithGemini(req, { apiKey: 'k' }), /Gemini 429/);
+});
+
+import { buildPrompt, systemFor } from '../server/gemini.js';
+
+test('question, scan and actionable prompts', async (t) => {
+  assert.match(buildPrompt({ kind: 'question', question: 'Is she looking at me?', draft: 'd', people: [] }), /The user asked out loud: "Is she looking at me\?"/);
+  assert.match(buildPrompt({ kind: 'scan', people: [] }), /reply with exactly: NONE/);
+  assert.doesNotMatch(buildPrompt({ kind: 'scan', people: [] }), /Draft:/);
+  assert.match(systemFor({ actionable: true }), /Lead with anything the user should respond to/);
+  assert.doesNotMatch(systemFor({ actionable: false }), /Lead with/);
+  // scan requests don't need a draft; system instructions follow the flag
+  let sent;
+  globalThis.fetch = async (_u, opts) => { sent = JSON.parse(opts.body); return reply(200, { candidates: [{ content: { parts: [{ text: 'NONE' }] } }] }); };
+  t.after(() => (globalThis.fetch = realFetch));
+  assert.equal((await describeWithGemini({ kind: 'scan', image: 'B', actionable: true, people: [] }, { apiKey: 'k' })).text, 'NONE');
+  assert.match(sent.systemInstruction.parts[0].text, /Lead with/);
+  assert.equal(sent.generationConfig.temperature, 0.1);
+});

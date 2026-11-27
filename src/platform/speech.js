@@ -1,0 +1,65 @@
+// Text-to-speech using the phone's built-in voices (works offline).
+const synth = window.speechSynthesis;
+
+/** Must be called from a tap on iOS, or later speech is blocked. */
+export function unlockSpeech() {
+  const u = new SpeechSynthesisUtterance(' ');
+  u.volume = 0;
+  synth.speak(u);
+}
+
+// We track "am I speaking?" ourselves. Chrome on Android can leave
+// speechSynthesis.speaking/pending stuck at true after an interrupted
+// utterance, which would make the app think it's talking forever and go silent.
+// So: our own flag, cleared by the utterance's end event OR by a time limit
+// estimated from the text length, whichever comes first.
+let speakingUntil = 0;
+let lastUtterance = null;
+const estimateMs = (text) => 1500 + text.split(/\s+/).length * 450;
+
+export function speak(text, { interrupt = true } = {}) {
+  if (interrupt) synth.cancel();
+  // Android sometimes gets stuck with a queued ("pending") utterance that never plays.
+  else if (synth.pending && !synth.speaking) synth.cancel();
+
+  const u = new SpeechSynthesisUtterance(text);
+  u.rate = 1.1;
+  u.onend = u.onerror = () => {
+    if (lastUtterance === u) speakingUntil = 0;
+  };
+  const start = interrupt ? performance.now() : Math.max(performance.now(), speakingUntil);
+  speakingUntil = start + estimateMs(text);
+  lastUtterance = u;
+  // Chrome on Android can drop an utterance spoken in the same tick as cancel().
+  if (interrupt) setTimeout(() => synth.speak(u), 60);
+  else synth.speak(u);
+}
+
+export function vibrate(pattern) {
+  navigator.vibrate?.(pattern); // Android only; iOS ignores it
+}
+
+export const isSpeaking = () => performance.now() < speakingUntil;
+
+// Short tones (earcons): faster than words for "I'm listening" / "done".
+let audioCtx = null;
+export function unlockAudio() {
+  audioCtx ??= new (window.AudioContext || window.webkitAudioContext)();
+  audioCtx.resume?.();
+}
+export function beep(freq = 880, ms = 120) {
+  if (!audioCtx) return;
+  const osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+  osc.frequency.value = freq;
+  gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
+  gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + ms / 1000);
+  osc.connect(gain).connect(audioCtx.destination);
+  osc.start();
+  osc.stop(audioCtx.currentTime + ms / 1000);
+}
+
+export function stopSpeaking() {
+  synth.cancel();
+  speakingUntil = 0;
+  lastUtterance = null;
+}

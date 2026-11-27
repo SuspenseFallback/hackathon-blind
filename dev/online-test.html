@@ -1,0 +1,67 @@
+<!doctype html>
+<!-- Dev-only: real Gemini calls through /api/describe on a two-person test image,
+     using the app's own on-device pipeline to build the draft. -->
+<html><body style="font:14px monospace;background:#111;color:#eee">
+<pre id="out">running…</pre>
+<img id="sent" style="max-width:512px;display:block;margin-top:8px">
+<script type="module">
+import { createVisionModels, detectPeople, sampleTorso } from '/src/platform/vision.js';
+import { createEmotionModel } from '/src/platform/emotion.js';
+import { boxFromLandmarks } from '/src/core/position.js';
+import { describeEmotion } from '/src/core/emotion-fusion.js';
+import { signatureFromPixels, describeColor } from '/src/core/appearance.js';
+import { matchPose } from '/src/core/cues.js';
+import { summarize, positionOf } from '/src/core/announcer.js';
+import { captureLabeledFrame } from '/src/platform/online.js';
+const out = document.getElementById('out');
+const log = (s) => (out.textContent += '\n' + s);
+const load = (src) => new Promise((r, j) => { const i = new Image(); i.onload = () => r(i); i.onerror = j; i.src = src; });
+try {
+  const [vision, emo] = await Promise.all([createVisionModels(), createEmotionModel()]);
+  const imgs = await Promise.all(['/dev/portrait.jpg', '/dev/business-person.png'].map(load));
+  const c = document.createElement('canvas'); c.width = 1280; c.height = 720;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#888'; ctx.fillRect(0, 0, 1280, 720);
+  imgs.forEach((img, i) => { const h = 500, w = img.width * (h / img.height); ctx.drawImage(img, 1280 * (i ? 0.72 : 0.28) - w / 2, 720 - h, w, h); });
+
+  const { faces, poses } = detectPeople(vision, c, 1);
+  const tracks = [];
+  for (const [i, f] of faces.entries()) {
+    const box = boxFromLandmarks(f.landmarks);
+    const r = await emo.classify(c, box);
+    const pose = matchPose(box, poses);
+    const px = pose && sampleTorso(c, pose);
+    tracks.push({ box, state: { person: { letter: 'AB'[i] }, emotion: describeEmotion(r.probs, f.blendshapes), color: px ? describeColor(signatureFromPixels(px)) : null, cues: {} } });
+  }
+  tracks.sort((a, b) => a.box.x - b.box.x).forEach((t, i) => (t.state.person.letter = 'AB'[i]));
+  const draft = summarize(tracks);
+  log(`on-device draft: ${draft}`);
+  const people = tracks.map((t) => ({ label: t.state.person.letter, box: t.box, position: positionOf(t, tracks), emotion: t.state.emotion.phrase, cues: [], color: t.state.color }));
+  const image = captureLabeledFrame(c, people);
+  document.getElementById('sent').src = 'data:image/jpeg;base64,' + image;
+  log(`image sent: ${(image.length * 0.75 / 1024).toFixed(0)} KB`);
+
+  const w0 = performance.now();
+  await fetch('/api/describe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"kind":"warmup"}' });
+  log(`warm-up: ${(performance.now() - w0).toFixed(0)}ms`);
+
+  const introDraft = "Someone new is on your right, wearing black. I'll call them Person B. They look happy.";
+  const calls = [
+    { kind: 'intro', focus: 'B', draft: introDraft, actionable: true },
+    { kind: 'summary', draft, actionable: true },
+    { kind: 'question', question: 'Is the person on the left looking at me?', draft: 'Person A, on your left, seems to be looking at you.', actionable: true },
+    { kind: 'question', question: 'What is the person on the right holding?', draft: "Person B, on your right, looks happy.", actionable: true },
+    { kind: 'question', question: 'Does anyone look annoyed with me?', draft: draft, actionable: true },
+    { kind: 'scan', actionable: true },
+    { kind: 'scan', actionable: true },
+  ];
+  for (const call of calls) {
+    const kind = call.kind;
+    const t0 = performance.now();
+    const r = await fetch('/api/describe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...call, people: people.map(({ box, ...p }) => p), image }) });
+    const j = await r.json();
+    log(`\n[${kind}${call.question ? ': ' + call.question : ''}] ${r.status} round trip ${(performance.now() - t0).toFixed(0)}ms (Gemini ${j.ms}ms)\n  ${j.text || j.error}`);
+  }
+  log('\nDONE');
+} catch (e) { log('ERROR ' + e.stack); }
+</script></body></html>

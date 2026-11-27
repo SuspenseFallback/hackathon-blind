@@ -1,0 +1,42 @@
+<!doctype html>
+<!-- Dev-only: runs the full offline pipeline on still images (no camera needed).
+     Open http://localhost:5173/dev/model-test.html -->
+<html><body style="font:14px monospace;background:#111;color:#eee">
+<pre id="out">running…</pre>
+<script type="module">
+import { createVisionModels, blendshapeMap } from '/src/platform/vision.js';
+import { createEmotionModel } from '/src/platform/emotion.js';
+import { boxFromLandmarks } from '/src/core/position.js';
+import { describeEmotion } from '/src/core/emotion-fusion.js';
+import { headYaw } from '/src/core/cues.js';
+
+const out = document.getElementById('out');
+const log = (s) => (out.textContent += '\n' + s);
+const load = (src) => new Promise((r, j) => { const i = new Image(); i.onload = () => r(i); i.onerror = j; i.src = src; });
+
+try {
+  const t0 = performance.now();
+  const [vision, emo] = await Promise.all([createVisionModels(), createEmotionModel()]);
+  log(`models loaded in ${(performance.now() - t0).toFixed(0)}ms, delegate=${vision.delegate}, isolated=${crossOriginIsolated}`);
+  let ts = 1;
+  for (const src of ['/dev/portrait.jpg', '/dev/business-person.png']) {
+    const img = await load(src);
+    const f = vision.face.detectForVideo(img, ts++);
+    const p = vision.pose.detectForVideo(img, ts++);
+    log(`\n${src}: ${f.faceLandmarks.length} face(s), ${p.landmarks.length} pose(s)`);
+    for (let i = 0; i < f.faceLandmarks.length; i++) {
+      const box = boxFromLandmarks(f.faceLandmarks[i]);
+      const bs = blendshapeMap(f.faceBlendshapes[i]);
+      const r1 = await emo.classify(img, box);
+      const r2 = await emo.classify(img, box);
+      const top = Object.entries(r2.probs).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => `${k} ${(v * 100).toFixed(0)}%`).join(', ');
+      const d = describeEmotion(r2.probs, bs);
+      log(`  box=${JSON.stringify(Object.fromEntries(Object.entries(box).map(([k, v]) => [k, +v.toFixed(2)])))}`);
+      log(`  smile=${(((bs.mouthSmileLeft + bs.mouthSmileRight) / 2)).toFixed(2)} yaw=${headYaw(f.faceLandmarks[i]).toFixed(2)}`);
+      log(`  emotion model: ${top}  (first ${r1.ms.toFixed(0)}ms, warm ${r2.ms.toFixed(0)}ms)`);
+      log(`  fused: ${d.key} -> "${d.phrase}" (${(d.confidence * 100).toFixed(0)}%)`);
+    }
+  }
+  log('\nDONE');
+} catch (e) { log('ERROR ' + e.stack); }
+</script></body></html>

@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no" />
+    <meta name="theme-color" content="#0b0d12" />
+    <title>Vibe Check</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <!-- Start screen: the entire screen is one big button -->
+    <button id="start-screen" class="screen" aria-label="Tap anywhere to start describing the people around you">
+      <div class="start-icon" aria-hidden="true">◉</div>
+      <h1>Tap anywhere to start</h1>
+      <p id="start-status" aria-live="polite">Loading models…</p>
+    </button>
+
+    <!-- Live screen -->
+    <main id="live-screen" class="screen hidden" aria-label="Live description">
+      <div id="status-strip" role="status">
+        <span id="st-live">● LIVE</span>
+        <span id="st-mode">OFFLINE</span>
+        <span id="st-faces">0 faces</span>
+        <span id="st-perf">-- fps · -- ms</span>
+      </div>
+      <div id="stage">
+        <video id="video" playsinline muted></video>
+        <canvas id="overlay"></canvas>
+      </div>
+      <div id="caption" aria-live="polite">Watching…</div>
+    </main>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

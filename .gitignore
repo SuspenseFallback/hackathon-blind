@@ -1,0 +1,8 @@
+node_modules
+dist
+public/mediapipe
+public/models
+.env
+.env.local
+public/ort
+public/dev

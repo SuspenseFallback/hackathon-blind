@@ -1,0 +1,43 @@
+<!doctype html>
+<!-- Dev-only: two sample photos side by side at shrinking sizes (= further away),
+     run through the app's real detectPeople() + tracker. -->
+<html><body style="font:14px monospace;background:#111;color:#eee">
+<pre id="out">running…</pre>
+<script type="module">
+import { createVisionModels, detectPeople, sampleTorso } from '/src/platform/vision.js';
+import { signatureFromPixels, describeColor, similarity } from '/src/core/appearance.js';
+import { boxFromLandmarks, horizontalZone } from '/src/core/position.js';
+import { createTracker } from '/src/core/tracker.js';
+const out = document.getElementById('out');
+const log = (s) => (out.textContent += '\n' + s);
+const load = (src) => new Promise((r, j) => { const i = new Image(); i.onload = () => r(i); i.onerror = j; i.src = src; });
+try {
+  const vision = await createVisionModels();
+  const imgs = await Promise.all(['/dev/portrait.jpg', '/dev/business-person.png'].map(load));
+  const W = 1280, H = 720; // like a phone camera frame
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const ctx = c.getContext('2d');
+  let ts = 1;
+  for (const personH of [600, 500, 400, 320, 260, 200, 160]) {
+    ctx.fillStyle = '#888'; ctx.fillRect(0, 0, W, H);
+    imgs.forEach((img, i) => {
+      const w = img.width * (personH / img.height);
+      ctx.drawImage(img, W * (i ? 0.72 : 0.28) - w / 2, H - personH, w, personH);
+    });
+    const tracker = createTracker();
+    let r, ms = 0, people;
+    for (let k = 0; k < 11; k++) {
+      const t0 = performance.now();
+      r = detectPeople(vision, c, ts++, { refreshBodies: k % 2 === 0 });
+      ms += performance.now() - t0;
+      people = tracker.update(r.faces.map((f) => ({ box: boxFromLandmarks(f.landmarks), ...f })), k * 66).visible;
+    }
+    const sigs = r.poses.map((p) => { const px = sampleTorso(c, p); return px ? signatureFromPixels(px) : null; });
+    const colors = r.poses.map((p, i) => `${(p[0].x < 0.5 ? 'left' : 'right')}=${describeColor(sigs[i])}`).join(' ');
+    const sim = sigs.length === 2 ? similarity(sigs[0], sigs[1]).toFixed(2) : '-';
+    log(`  clothing: ${colors}, similarity between them ${sim}`);
+    log(`person ${personH}px: faces=${r.faces.length} (crop ${r.faces.filter((f) => f.viaCrop).length}), tracked people=${people.length} [${people.map((p) => horizontalZone(p.box)).join(', ')}], ${(ms / 10).toFixed(0)}ms/frame`);
+  }
+  log('DONE');
+} catch (e) { log('ERROR ' + e.stack); }
+</script></body></html>
