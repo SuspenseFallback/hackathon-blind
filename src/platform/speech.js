@@ -1,6 +1,5 @@
-// Text-to-speech with the phone's built-in voices (works offline).
-import { VOICE } from '../config.js';
-import { pickVoice } from '../core/voice-pick.js';
+// Text-to-speech with the phone's own default voice (the one the user chose in
+// their system settings, with their speed and pitch). Works offline.
 
 const synth = window.speechSynthesis;
 
@@ -20,32 +19,12 @@ let speakingUntil = 0;
 let lastUtterance = null;
 const estimateMs = (text) => 1500 + text.split(/\s+/).length * 450;
 
-// Pick the most natural built-in voice. Voices load asynchronously on some
-// browsers, so re-pick when the list changes.
-let chosenVoice = null;
-function chooseVoice() {
-  const voices = synth.getVoices();
-  if (!voices.length) return;
-  chosenVoice = pickVoice(voices, { userLang: navigator.language || 'en-US', preferredName: VOICE.preferredName });
-  console.info('Voices on this device:', voices.map((v) => `${v.name} (${v.lang})`).join(' | '));
-  console.info('Using voice:', chosenVoice?.name);
-}
-chooseVoice();
-synth.addEventListener?.('voiceschanged', chooseVoice);
-export const voiceName = () => chosenVoice?.name ?? 'default';
-
 export function speak(text, { interrupt = true } = {}) {
   if (interrupt) synth.cancel();
   // Android sometimes gets stuck with a queued ("pending") utterance that never plays.
   else if (synth.pending && !synth.speaking) synth.cancel();
 
   const u = new SpeechSynthesisUtterance(text);
-  if (chosenVoice) {
-    u.voice = chosenVoice;
-    u.lang = chosenVoice.lang;
-  }
-  u.rate = VOICE.rate;
-  u.pitch = VOICE.pitch;
   u.onend = u.onerror = () => {
     if (lastUtterance === u) speakingUntil = 0;
   };

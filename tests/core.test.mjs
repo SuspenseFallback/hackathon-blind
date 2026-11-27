@@ -245,26 +245,8 @@ test('announcer: actionable cues are urgent and phrased; off = ignored', () => {
   assert.equal(on.tick([t1], [], 5200), 'Person A, on your left, is holding out a hand, maybe for a handshake.');
 });
 
-// --- voice + phrasing ---------------------------------------------------------
-import { pickVoice } from '../src/core/voice-pick.js';
+// --- phrasing ---------------------------------------------------------
 import { pick } from '../src/core/phrasing.js';
-
-test('picks the most natural voice for the language', () => {
-  const android = [
-    { name: 'en-us-x-iol-local', lang: 'en-US' },
-    { name: 'Google US English', lang: 'en-US' },
-    { name: 'en-gb-x-rjs-network', lang: 'en-GB' },
-    { name: 'Google Deutsch', lang: 'de-DE' },
-  ];
-  assert.equal(pickVoice(android, { userLang: 'en-US' }).name, 'Google US English');
-  const mac = [
-    { name: 'Fred', lang: 'en-US' }, { name: 'Zarvox', lang: 'en-US' },
-    { name: 'Samantha', lang: 'en-US' }, { name: 'Ava (Enhanced)', lang: 'en-US' },
-  ];
-  assert.equal(pickVoice(mac, { userLang: 'en-US' }).name, 'Ava (Enhanced)');
-  assert.equal(pickVoice(mac, { userLang: 'en-US', preferredName: 'samantha' }).name, 'Samantha');
-  assert.equal(pickVoice([{ name: 'Thomas', lang: 'fr-FR' }], { userLang: 'en-US' }), null);
-});
 
 test('varied wording never repeats twice in a row', () => {
   let prev = null;

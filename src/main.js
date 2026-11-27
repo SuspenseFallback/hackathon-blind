@@ -1,7 +1,7 @@
 import { startCamera, keepScreenOn } from './platform/camera.js';
 import { createVisionModels, detectPeople, sampleTorso } from './platform/vision.js';
 import { createEmotionModel } from './platform/emotion.js';
-import { speak, unlockSpeech, vibrate, isSpeaking, unlockAudio, beep, stopSpeaking, voiceName } from './platform/speech.js';
+import { speak, unlockSpeech, vibrate, isSpeaking, unlockAudio, beep, stopSpeaking } from './platform/speech.js';
 import { canListen, listenOnce } from './platform/listen.js';
 import { canRecord, recordQuestion } from './platform/recorder.js';
 import { answerOffline } from './core/offline-answer.js';
@@ -455,10 +455,9 @@ function updateStatus(frameTime, force = false) {
   $('st-faces').textContent = `${visible.length} ${visible.length === 1 ? 'person' : 'people'}`;
   if (force || frameTime - perf.windowStart >= 1000) {
     // Busy flags: while any is on, automatic announcements wait. Shown for debugging.
-    const voice = ` · voice: ${voiceName()}`;
     const busy = [isSpeaking() && 'speaking', onlinePending && 'gemini', listening && 'listening', online.state.busy && 'net'].filter(Boolean);
     $('st-perf').textContent =
-      `${perf.frames}fps · vision ${perf.faceMs.toFixed(0)}ms · emo ${perf.emoMs.toFixed(0)}ms` + voice + (busy.length ? ` · busy: ${busy.join(',')}` : '');
+      `${perf.frames}fps · vision ${perf.faceMs.toFixed(0)}ms · emo ${perf.emoMs.toFixed(0)}ms` + (busy.length ? ` · busy: ${busy.join(',')}` : '');
     const st = online.state;
     const isOnline = st.enabled && st.available;
     const mode = $('st-mode');

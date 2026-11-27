@@ -18,12 +18,8 @@ export const FEATURES = {
   actionableCues: true,
 };
 
-// Built-in voice. The app picks the most natural voice on the phone automatically
-// (see core/voice-pick.js; the browser console lists every voice on the device).
+// Spoken wording (the voice itself is the phone's default, set in system settings).
 export const VOICE = {
-  preferredName: null, // e.g. 'Google UK English Female' or 'en-us-x-tpf-local' to force one
-  rate: 1.0, // 1 = normal speed. Slightly slower sounds less robotic than fast.
-  pitch: 1.0,
   varied: true, // vary the wording so repeated announcements don't sound canned
 };
 
