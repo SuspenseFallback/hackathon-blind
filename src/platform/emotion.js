@@ -1,10 +1,15 @@
 // Facial emotion classifier: HSEmotion / EmotiEffLib `enet_b0_8_best_afew`
 // (EfficientNet-B0 trained on AffectNet). Runs on-device with ONNX Runtime Web.
-import * as ort from 'onnxruntime-web/wasm';
+// 'ort-wasm-extern' (alias in vite.config.js) = ONNX Runtime that loads its small
+// loader (.mjs) and binary (.wasm) from /ort/ instead of bundling them. Needed for
+// the production build: ORT's helper threads load that loader file; with the
+// bundled variant they'd load the whole app bundle and crash ("document is not defined").
+import * as ort from 'ort-wasm-extern';
 
-// The JS glue is bundled into 'onnxruntime-web/wasm'; only the .wasm binary is fetched
-// (served from public/ort). Pointing at the .mjs in public/ breaks under Vite.
-ort.env.wasm.wasmPaths = { wasm: '/ort/ort-wasm-simd-threaded.wasm' };
+// Absolute URLs on purpose. In dev the loader is bundled (see vite.config.js), so only the .wasm is fetched.
+ort.env.wasm.wasmPaths = import.meta.env.DEV
+  ? { wasm: `${location.origin}/ort/ort-wasm-simd-threaded.wasm` }
+  : { mjs: `${location.origin}/ort/ort-wasm-simd-threaded.mjs`, wasm: `${location.origin}/ort/ort-wasm-simd-threaded.wasm` };
 ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 2) : 1;
 
 // Model output order (8-class AffectNet models).

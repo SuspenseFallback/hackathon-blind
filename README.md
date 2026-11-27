@@ -59,10 +59,6 @@ Captions spoken from Gemini show a ☁ badge.
   hand held out. Gemini prompt leads with actions. Online scan every `ACTIONABLE_SCAN_MS`
   (Gemini replies NONE when there's nothing; ~1 call per scan while people are in view).
 
-- `kokoroVoice`: natural neural voice (Kokoro-82M) generated on the phone's GPU via WebGPU
-  in a Web Worker (`platform/kokoro*.js`). ~326MB download on first launch, then cached.
-  Falls back to the built-in voice while loading, without WebGPU (CPU is too slow),
-  or when a sentence takes longer than `KOKORO.maxWaitMs`. Test: `/dev/voice-test.html`.
 
 ## Controls
 | Gesture | Keyboard | Action |

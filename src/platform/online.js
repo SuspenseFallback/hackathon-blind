@@ -1,6 +1,17 @@
 // Online mode: asks Gemini (through our /api proxy) to describe the scene.
 // Always raced against a timeout; the caller falls back to the offline sentence.
 
+// Access code for the deployed site: opened once as ...?code=abc, then remembered.
+const urlCode = new URLSearchParams(location.search).get('code');
+if (urlCode) {
+  localStorage.setItem('access-code', urlCode);
+  history.replaceState(null, '', location.pathname); // hide it from the address bar / screenshots
+}
+const accessHeaders = () => {
+  const code = localStorage.getItem('access-code');
+  return code ? { 'x-access-code': code } : {};
+};
+
 const FRAME_MAX = 512; // longest side of the image we send (small = fast upload)
 const frameCanvas = document.createElement('canvas');
 const frameCtx = frameCanvas.getContext('2d');
@@ -40,7 +51,7 @@ export function createOnlineDescriber() {
 
   async function checkHealth() {
     try {
-      const r = await fetch('/api/health', { signal: AbortSignal.timeout(3000) });
+      const r = await fetch('/api/health', { headers: accessHeaders(), signal: AbortSignal.timeout(3000) });
       const j = await r.json();
       state.available = Boolean(j.online) && navigator.onLine;
       state.model = j.model;
@@ -66,7 +77,7 @@ export function createOnlineDescriber() {
     try {
       const r = await fetch('/api/describe', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...accessHeaders() },
         body: JSON.stringify(request),
         signal: AbortSignal.timeout(timeoutMs),
       });
@@ -92,7 +103,7 @@ export function createOnlineDescriber() {
   /** Fire-and-forget request that warms up the connection to Gemini. */
   function warmUp() {
     if (!state.enabled || !state.available) return;
-    fetch('/api/describe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"kind":"warmup"}' }).catch(() => {});
+    fetch('/api/describe', { method: 'POST', headers: { 'Content-Type': 'application/json', ...accessHeaders() }, body: '{"kind":"warmup"}' }).catch(() => {});
   }
 
   return { describe, checkHealth, warmUp, usable, state };

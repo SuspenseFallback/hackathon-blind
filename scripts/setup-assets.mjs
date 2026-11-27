@@ -21,26 +21,16 @@ const ortSrc = 'node_modules/onnxruntime-web/dist';
 const ortDest = 'public/ort';
 if (existsSync(ortSrc)) {
   mkdirSync(ortDest, { recursive: true });
-  for (const f of readdirSync(ortSrc)) {
-    if (f.startsWith('ort-wasm') && (f.endsWith('.wasm') || f.endsWith('.mjs'))) cpSync(`${ortSrc}/${f}`, `${ortDest}/${f}`);
-  }
+  // Only the plain SIMD+threads loader + binary (see platform/emotion.js).
+  for (const f of ['ort-wasm-simd-threaded.mjs', 'ort-wasm-simd-threaded.wasm']) cpSync(`${ortSrc}/${f}`, `${ortDest}/${f}`);
   console.log('[assets] copied onnxruntime wasm');
 }
 
 if (existsSync(wasmSrc)) {
   mkdirSync(wasmDest, { recursive: true });
-  cpSync(wasmSrc, wasmDest, { recursive: true });
+  // Only the (non-module) variant FilesetResolver.forVisionTasks loads by default.
+  for (const f of ['vision_wasm_internal.js', 'vision_wasm_internal.wasm']) cpSync(`${wasmSrc}/${f}`, `${wasmDest}/${f}`);
   console.log('[assets] copied MediaPipe wasm');
-}
-
-// Kokoro voice runtime: the ONNX Runtime files shipped with @huggingface/transformers
-// (used by kokoro-js). Served locally so the voice never depends on a CDN.
-const KOKORO_ORT_DIR = 'public/kokoro-ort';
-const tfDist = 'node_modules/@huggingface/transformers/dist';
-if (existsSync(tfDist)) {
-  mkdirSync(KOKORO_ORT_DIR, { recursive: true });
-  for (const f of readdirSync(tfDist)) if (f.startsWith('ort-wasm')) cpSync(`${tfDist}/${f}`, `${KOKORO_ORT_DIR}/${f}`);
-  console.log('[assets] copied kokoro runtime');
 }
 
 mkdirSync(modelsDir, { recursive: true });

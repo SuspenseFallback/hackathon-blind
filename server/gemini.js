@@ -136,21 +136,67 @@ async function warmup(apiKey, model, start) {
   return { text: '', model, ms: Date.now() - start };
 }
 
+// ---------------------------------------------------------------------------
+// Protection for the public deployment, so strangers can't use up the Gemini key:
+//  1. Access code: if ACCESS_CODE is set, requests must send it (x-access-code
+//     header; the app reads it once from the link, e.g. ...vercel.app/?code=abc).
+//  2. Same-site: browser requests must come from this site (Origin == Host).
+//  3. Rate limits per IP and per day (in memory, per server instance).
+// Locally (no ACCESS_CODE in .env) only 2 and 3 apply.
+// ---------------------------------------------------------------------------
+export function createGuard({ perMinute = 30, perDay = 1500 } = {}) {
+  const byIp = new Map(); // ip -> timestamps (last minute)
+  let day = '', dayCount = 0;
+
+  return function check(req, accessCode) {
+    if (accessCode && header(req, 'x-access-code') !== accessCode) return { status: 401, error: 'Access code required' };
+
+    const origin = header(req, 'origin');
+    const host = header(req, 'x-forwarded-host') || header(req, 'host');
+    if (origin && host && new URL(origin).host !== host) return { status: 403, error: 'Cross-site requests are not allowed' };
+
+    const today = new Date().toISOString().slice(0, 10);
+    if (today !== day) { day = today; dayCount = 0; }
+    if (++dayCount > perDay) return { status: 429, error: 'Daily limit reached' };
+
+    const ip = (header(req, 'x-forwarded-for') || req.socket?.remoteAddress || '?').split(',')[0].trim();
+    const now = Date.now();
+    const recent = (byIp.get(ip) || []).filter((t) => now - t < 60000);
+    recent.push(now);
+    byIp.set(ip, recent);
+    if (byIp.size > 5000) byIp.clear(); // keep memory bounded
+    if (recent.length > perMinute) return { status: 429, error: 'Too many requests, slow down' };
+    return null;
+  };
+}
+
+const header = (req, name) => {
+  const v = req.headers?.[name];
+  return Array.isArray(v) ? v[0] : v;
+};
+
 /** Minimal Node (req, res) handlers shared by Vite dev middleware and Vercel. */
 export function createHandlers(getConfig) {
+  const guard = createGuard();
+
   async function describe(req, res) {
     if (req.method !== 'POST') return send(res, 405, { error: 'POST only' });
+    const config = getConfig();
+    const blocked = guard(req, config.accessCode);
+    if (blocked) return send(res, blocked.status, { error: blocked.error });
     try {
       const request = req.body ?? JSON.parse(await readBody(req));
-      const out = await describeWithGemini(request, getConfig());
+      const out = await describeWithGemini(request, config);
       send(res, 200, out);
     } catch (e) {
       send(res, e.status || 500, { error: e.message });
     }
   }
-  function health(_req, res) {
-    const { apiKey, model = DEFAULT_MODEL } = getConfig();
-    send(res, 200, { online: Boolean(apiKey), model });
+
+  function health(req, res) {
+    const { apiKey, model = DEFAULT_MODEL, accessCode } = getConfig();
+    const codeOk = !accessCode || header(req, 'x-access-code') === accessCode;
+    send(res, 200, { online: Boolean(apiKey) && codeOk, model, ...(codeOk ? {} : { reason: 'access code required' }) });
   }
   return { describe, health };
 }

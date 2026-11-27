@@ -73,3 +73,18 @@ test('spoken (audio) questions: audio attached, reply split into heard + answer'
   assert.deepEqual(parts[2], { inlineData: { mimeType: 'audio/wav', data: 'WAVDATA' } });
   assert.match(parts[0].text, /Q: <the question you heard/);
 });
+
+import { createGuard } from '../server/gemini.js';
+
+test('API guard: access code, same-site, rate limits', () => {
+  const req = (headers = {}, ip = '1.1.1.1') => ({ headers: { host: 'app.vercel.app', 'x-forwarded-for': ip, ...headers } });
+  const g = createGuard({ perMinute: 2, perDay: 4 }); // rejected requests (401/403) don't count
+  assert.equal(g(req(), 'secret')?.status, 401, 'missing code');
+  assert.equal(g(req({ 'x-access-code': 'nope' }), 'secret')?.status, 401, 'wrong code');
+  assert.equal(g(req({ 'x-access-code': 'secret' }), 'secret'), null, 'right code');
+  assert.equal(g(req({ origin: 'https://evil.example' }), undefined)?.status, 403, 'other site');
+  assert.equal(g(req({ origin: 'https://app.vercel.app' }), undefined), null, 'same site');
+  assert.equal(g(req({}, '2.2.2.2')), null);
+  assert.equal(g(req({}, '1.1.1.1'))?.status, 429, 'per-minute limit for 1.1.1.1');
+  assert.equal(g(req({}, '3.3.3.3'))?.status, 429, 'daily limit across everyone');
+});

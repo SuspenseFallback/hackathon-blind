@@ -1,15 +1,11 @@
-// Text-to-speech. Uses the Kokoro neural voice when enabled and ready
-// (FEATURES.kokoroVoice), otherwise the phone's built-in voices. Both work offline.
-import { FEATURES, KOKORO, VOICE } from '../config.js';
-import { createKokoroVoice } from './kokoro.js';
+// Text-to-speech with the phone's built-in voices (works offline).
+import { VOICE } from '../config.js';
 import { pickVoice } from '../core/voice-pick.js';
 
 const synth = window.speechSynthesis;
-export const kokoro = FEATURES.kokoroVoice ? createKokoroVoice(KOKORO) : null;
 
 /** Must be called from a tap on iOS, or later speech is blocked. */
 export function unlockSpeech() {
-  kokoro?.unlock();
   const u = new SpeechSynthesisUtterance(' ');
   u.volume = 0;
   synth.speak(u);
@@ -23,17 +19,6 @@ export function unlockSpeech() {
 let speakingUntil = 0;
 let lastUtterance = null;
 const estimateMs = (text) => 1500 + text.split(/\s+/).length * 450;
-
-export function speak(text, { interrupt = true } = {}) {
-  if (kokoro?.state.ready) {
-    if (interrupt) synth.cancel();
-    // Too slow for this sentence? Say it with the built-in voice instead.
-    const ok = kokoro.speak(text, { interrupt, onTooSlow: () => systemSpeak(text, { interrupt: true }) });
-    if (ok) return;
-  }
-  if (interrupt) kokoro?.stop();
-  systemSpeak(text, { interrupt });
-}
 
 // Pick the most natural built-in voice. Voices load asynchronously on some
 // browsers, so re-pick when the list changes.
@@ -49,8 +34,7 @@ chooseVoice();
 synth.addEventListener?.('voiceschanged', chooseVoice);
 export const voiceName = () => chosenVoice?.name ?? 'default';
 
-/** The phone's built-in voice. */
-function systemSpeak(text, { interrupt = true } = {}) {
+export function speak(text, { interrupt = true } = {}) {
   if (interrupt) synth.cancel();
   // Android sometimes gets stuck with a queued ("pending") utterance that never plays.
   else if (synth.pending && !synth.speaking) synth.cancel();
@@ -77,7 +61,7 @@ export function vibrate(pattern) {
   navigator.vibrate?.(pattern); // Android only; iOS ignores it
 }
 
-export const isSpeaking = () => performance.now() < speakingUntil || Boolean(kokoro?.isSpeaking());
+export const isSpeaking = () => performance.now() < speakingUntil;
 
 // Short tones (earcons): faster than words for "I'm listening" / "done".
 let audioCtx = null;
@@ -97,7 +81,6 @@ export function beep(freq = 880, ms = 120) {
 }
 
 export function stopSpeaking() {
-  kokoro?.stop();
   synth.cancel();
   speakingUntil = 0;
   lastUtterance = null;
