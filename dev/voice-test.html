@@ -1,0 +1,38 @@
+<!doctype html>
+<!-- Dev-only: loads the Kokoro voice and times sentence generation.
+     Open http://localhost:5173/dev/voice-test.html, then click to hear it. -->
+<html><body style="font:14px monospace;background:#111;color:#eee">
+<pre id="out">loading Kokoro…</pre>
+<button id="play" style="font-size:18px">▶ Play a sample (after ready)</button>
+<script type="module">
+import { createKokoroVoice } from '/src/platform/kokoro.js';
+import { KOKORO } from '/src/config.js';
+const out = document.getElementById('out');
+const log = (s) => (out.textContent += '\n' + s);
+const k = createKokoroVoice({ ...KOKORO, maxWaitMs: 30000 });
+window.kokoroTest = k;
+const t0 = performance.now();
+while (!k.state.ready && !k.state.failed) {
+  await new Promise((r) => setTimeout(r, 500));
+  out.textContent = `loading Kokoro… ${k.state.loadPct}% · ${k.state.stage || ''} (${((performance.now() - t0) / 1000).toFixed(0)}s)`;
+}
+if (k.state.failed) { log('FAILED: ' + k.state.error); throw new Error(k.state.error); }
+log(`device: ${k.state.device}`);
+log(`ready after ${((performance.now() - t0) / 1000).toFixed(1)}s (download + load + warm-up)`);
+k.unlock();
+const samples = [
+  'Paused.',
+  'Person A, on your left, now looks happy.',
+  "Someone new is on your right, wearing blue. I'll call them Person B. They look calm and are looking at you.",
+];
+for (const s of samples) {
+  const before = k.state.lastGenMs;
+  const t = performance.now();
+  k.speak(s, { interrupt: true });
+  while (k.state.lastGenMs === before) await new Promise((r) => setTimeout(r, 20));
+  log(`first audio after ${(performance.now() - t).toFixed(0)}ms (generation ${k.state.lastGenMs.toFixed(0)}ms): "${s.split(/(?<=[.!?])\s+/)[0]}"`);
+  while (k.isSpeaking()) await new Promise((r) => setTimeout(r, 50));
+}
+log('DONE');
+document.getElementById('play').onclick = () => { k.unlock(); k.speak(samples[2]); };
+</script></body></html>

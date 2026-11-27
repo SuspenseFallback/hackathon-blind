@@ -2,6 +2,7 @@
 // someone appears, their expression changes, a new gesture, someone leaves.
 // Pure logic: returns text; the caller speaks it.
 import { horizontalZone, distanceBand, zonePhrase } from './position.js';
+import { pick, numberWord } from './phrasing.js';
 
 const BASE_TRIGGERS = ['waving', 'armsCrossed', 'handOnFace', 'comingCloser'];
 // Actionable cues (FEATURES.actionableCues): things the user can respond to.
@@ -83,8 +84,8 @@ export function describePerson(track, { includeGaze = true, they = false } = {})
 }
 
 /** On-demand summary of everyone in view (the "tap to describe" action). */
-export function summarize(visible) {
-  if (!visible.length) return "I don't see anyone right now.";
+export function summarize(visible, { varied = false } = {}) {
+  if (!visible.length) return pick('nobody', ["I don't see anyone right now.", "Nobody's in view right now.", "I can't see anyone at the moment."], varied);
   if (visible.length === 1) {
     const t = visible[0];
     const who = t.state.person?.letter ? `Person ${t.state.person.letter} is` : 'One person';
@@ -92,10 +93,12 @@ export function summarize(visible) {
   }
   const sorted = [...visible].sort((a, b) => centerX(a) - centerX(b));
   const parts = sorted.map((t) => `${subject(t, visible, { withColor: true })} ${describePerson(t)}.`);
-  return `${visible.length} people. ${parts.join(' ')}`;
+  const n = visible.length;
+  const count = pick('count', [`${n} people.`, `I can see ${numberWord(n)} people.`, `There are ${numberWord(n)} people.`], varied);
+  return `${count} ${parts.join(' ')}`;
 }
 
-export function createAnnouncer({ cooldownMs = 2500, personCooldownMs = 4000, introWaitMs = 1500, actionable = false } = {}) {
+export function createAnnouncer({ cooldownMs = 2500, personCooldownMs = 4000, introWaitMs = 1500, actionable = false, varied = false } = {}) {
   const TRIGGER_CUES = actionable ? [...BASE_TRIGGERS, ...ACTIONABLE_TRIGGERS] : BASE_TRIGGERS;
   let lastSpoke = -Infinity;
   let lastKind = null;
@@ -147,7 +150,7 @@ export function createAnnouncer({ cooldownMs = 2500, personCooldownMs = 4000, in
 
     if (leaves.length) consider(1, () => {
       const l = leaves.shift();
-      if (l.letter) return `Person ${l.letter} has gone.`;
+      if (l.letter) return pick('leave', [`Person ${l.letter} has gone.`, `Person ${l.letter} left.`, `Person ${l.letter} is out of view now.`], varied);
       return l.zone === 'center' ? 'The person in front of you has gone.' : `The person on your ${l.zone} has gone.`;
     });
 
@@ -175,19 +178,40 @@ export function createAnnouncer({ cooldownMs = 2500, personCooldownMs = 4000, in
         const who = all.length > 1 ? 'Someone else is' : 'Someone is';
         return `${who} ${where}, ${distanceBand(t.box)}${wearing(t)}. ${desc}`;
       }
-      if (p.returning) return `Person ${p.letter} is back, ${where}. ${desc}`;
+      if (p.returning) {
+        return pick('back', [
+          `Person ${p.letter} is back, ${where}. ${desc}`,
+          `Person ${p.letter}'s back, ${where}. ${desc}`,
+          `Looks like Person ${p.letter} is back, ${where}. ${desc}`,
+        ], varied);
+      }
       if (p.ambiguous) return `Someone is ${where}${wearing(t)}. I can't tell who, so I'll call them Person ${p.letter}. ${desc}`;
-      return `Someone new is ${where}${wearing(t)}. I'll call them Person ${p.letter}. ${desc}`;
+      return pick('new', [
+        `Someone new is ${where}${wearing(t)}. I'll call them Person ${p.letter}. ${desc}`,
+        `There's someone new ${where}${wearing(t)}. Let's call them Person ${p.letter}. ${desc}`,
+        `New person ${where}${wearing(t)}. That's Person ${p.letter}. ${desc}`,
+      ], varied);
     }
 
     function update(t, all, newCues, withEmotion) {
       remember(t);
       const clauses = [];
-      if (withEmotion && t.state.emotion) clauses.push(`now looks ${t.state.emotion.phrase}`);
+      const emo = t.state.emotion;
+      if (withEmotion && emo) {
+        const options = [`now looks ${emo.phrase}`, `looks ${emo.phrase} now`, `seems ${emo.phrase} now`];
+        if (emo.key === 'happy') options.push('is smiling now');
+        if (emo.key === 'excited') options.push('is beaming now');
+        clauses.push(pick('emotion', options, varied));
+      }
       const onlyNew = Object.fromEntries(newCues.map((c) => [c, true]));
       onlyNew.lookingAtYou = t.state.cues?.lookingAtYou;
       clauses.push(...cueClauses(onlyNew));
-      return `${subject(t, all)} ${joinClauses(clauses)}.`;
+      // Urgent things (waving, hand held out, talking to you) sometimes get a "Heads up".
+      const urgent = newCues.some((c) => URGENT.includes(c));
+      const prefix = urgent ? pick('urgent', ['', 'Heads up, '], varied) : '';
+      let who = subject(t, all);
+      if (prefix && who.startsWith('The ')) who = 'the' + who.slice(3);
+      return `${prefix}${who} ${joinClauses(clauses)}.`;
     }
   }
 

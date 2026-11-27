@@ -6,3 +6,4 @@ public/models
 .env.local
 public/ort
 public/dev
+public/kokoro-ort

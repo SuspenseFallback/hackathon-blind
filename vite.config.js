@@ -32,5 +32,6 @@ export default defineConfig(({ mode }) => {
     server: { host: true, port: phone ? 5443 : 5173, strictPort: true, allowedHosts: ['.trycloudflare.com'], headers },
     preview: { host: true, port: 4173, headers },
     optimizeDeps: { exclude: ['onnxruntime-web'] },
+    worker: { format: 'es' },
   };
 });

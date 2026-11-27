@@ -244,3 +244,64 @@ test('announcer: actionable cues are urgent and phrased; off = ignored', () => {
   t1.state.cues = { handOut: true };
   assert.equal(on.tick([t1], [], 5200), 'Person A, on your left, is holding out a hand, maybe for a handshake.');
 });
+
+// --- voice + phrasing ---------------------------------------------------------
+import { pickVoice } from '../src/core/voice-pick.js';
+import { pick } from '../src/core/phrasing.js';
+
+test('picks the most natural voice for the language', () => {
+  const android = [
+    { name: 'en-us-x-iol-local', lang: 'en-US' },
+    { name: 'Google US English', lang: 'en-US' },
+    { name: 'en-gb-x-rjs-network', lang: 'en-GB' },
+    { name: 'Google Deutsch', lang: 'de-DE' },
+  ];
+  assert.equal(pickVoice(android, { userLang: 'en-US' }).name, 'Google US English');
+  const mac = [
+    { name: 'Fred', lang: 'en-US' }, { name: 'Zarvox', lang: 'en-US' },
+    { name: 'Samantha', lang: 'en-US' }, { name: 'Ava (Enhanced)', lang: 'en-US' },
+  ];
+  assert.equal(pickVoice(mac, { userLang: 'en-US' }).name, 'Ava (Enhanced)');
+  assert.equal(pickVoice(mac, { userLang: 'en-US', preferredName: 'samantha' }).name, 'Samantha');
+  assert.equal(pickVoice([{ name: 'Thomas', lang: 'fr-FR' }], { userLang: 'en-US' }), null);
+});
+
+test('varied wording never repeats twice in a row', () => {
+  let prev = null;
+  for (let i = 0; i < 50; i++) {
+    const w = pick('t', ['a', 'b', 'c'], true);
+    assert.notEqual(w, prev);
+    prev = w;
+  }
+  assert.equal(pick('t', ['a', 'b', 'c'], false), 'a');
+});
+
+test('varied announcements stay grammatical', () => {
+  const seen = new Set();
+  for (let i = 0; i < 40; i++) {
+    const ann = createAnnouncer({ actionable: true, varied: true });
+    const t = { id: 1, box: box(0.05), state: { person: { letter: 'A' }, color: 'blue', emotion: { key: 'neutral', phrase: 'calm' }, cues: {} } };
+    seen.add(ann.tick([t], [{ type: 'appeared', track: t }], 0));
+    t.state.emotion = { key: 'happy', phrase: 'happy' };
+    seen.add(ann.tick([t], [], 5000));
+    t.state.cues = { waving: true, lookingAtYou: true };
+    seen.add(ann.tick([t], [], 8000));
+  }
+  const all = [...seen];
+  for (const s of all) assert.match(s, /^[A-Z].*\.$/, s); // capitalised, ends with a full stop
+  assert.ok(all.some((s) => s.startsWith("There's someone new")));
+  assert.ok(all.some((s) => s.includes('is smiling now')));
+  assert.ok(all.some((s) => s.startsWith('Heads up, Person A')));
+  assert.ok(all.length >= 6, `only ${all.length} distinct sentences`);
+  // no-letter subject after "Heads up" is lower-cased
+  const ann = createAnnouncer({ actionable: true, varied: true });
+  const u = { id: 2, box: box(0.05), state: { emotion: { key: 'neutral', phrase: 'calm' }, cues: {} } };
+  ann.tick([u], [{ type: 'appeared', track: u }], 0);
+  ann.tick([u], [], 1600);
+  u.state.cues = { waving: true };
+  for (let k = 0; k < 20; k++) {
+    const s = ann.tick([u], [], 5000 + k * 3000);
+    if (s) assert.doesNotMatch(s, /Heads up, The/);
+    u.state.cues = k % 2 ? { waving: true } : {};
+  }
+});

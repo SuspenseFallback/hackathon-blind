@@ -33,6 +33,16 @@ if (existsSync(wasmSrc)) {
   console.log('[assets] copied MediaPipe wasm');
 }
 
+// Kokoro voice runtime: the ONNX Runtime files shipped with @huggingface/transformers
+// (used by kokoro-js). Served locally so the voice never depends on a CDN.
+const KOKORO_ORT_DIR = 'public/kokoro-ort';
+const tfDist = 'node_modules/@huggingface/transformers/dist';
+if (existsSync(tfDist)) {
+  mkdirSync(KOKORO_ORT_DIR, { recursive: true });
+  for (const f of readdirSync(tfDist)) if (f.startsWith('ort-wasm')) cpSync(`${tfDist}/${f}`, `${KOKORO_ORT_DIR}/${f}`);
+  console.log('[assets] copied kokoro runtime');
+}
+
 mkdirSync(modelsDir, { recursive: true });
 for (const [name, url] of Object.entries(MODELS)) {
   const dest = `${modelsDir}/${name}`;

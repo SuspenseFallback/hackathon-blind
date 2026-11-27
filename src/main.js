@@ -1,10 +1,10 @@
 import { startCamera, keepScreenOn } from './platform/camera.js';
 import { createVisionModels, detectPeople, sampleTorso } from './platform/vision.js';
 import { createEmotionModel } from './platform/emotion.js';
-import { speak, unlockSpeech, vibrate, isSpeaking, unlockAudio, beep, stopSpeaking } from './platform/speech.js';
+import { speak, unlockSpeech, vibrate, isSpeaking, unlockAudio, beep, stopSpeaking, kokoro, voiceName } from './platform/speech.js';
 import { canListen, listenOnce } from './platform/listen.js';
 import { answerOffline } from './core/offline-answer.js';
-import { FEATURES, ACTIONABLE_SCAN_MS } from './config.js';
+import { FEATURES, ACTIONABLE_SCAN_MS, VOICE } from './config.js';
 import { createOverlay, EMOTION_COLORS } from './ui/overlay.js';
 import { boxFromLandmarks, horizontalZone } from './core/position.js';
 import { createTracker } from './core/tracker.js';
@@ -67,7 +67,7 @@ Promise.all([
 
 const overlay = createOverlay($('overlay'), video);
 const tracker = createTracker();
-const announcer = createAnnouncer({ actionable: FEATURES.actionableCues });
+const announcer = createAnnouncer({ actionable: FEATURES.actionableCues, varied: VOICE.varied });
 const registry = createPeopleRegistry(); // in memory only, cleared when the app closes
 
 // 2. Tap anywhere to start.
@@ -100,7 +100,7 @@ startScreen.addEventListener('click', async () => {
 //    voice ON : tap = describe · hold = ask a question · double tap = pause · two-finger tap = online/offline
 //    voice OFF: tap = describe · hold = pause · two-finger tap = online/offline
 //    Keyboard (laptop demo): Space = describe · Q = ask · P = pause · O = online/offline.
-const VOICE = FEATURES.voiceQuestions;
+const VOICE_QUESTIONS = FEATURES.voiceQuestions;
 let visible = [];
 let paused = false;
 let pausedAt = 0, pausedTotal = 0; // a paused clock, so resuming doesn't look like everyone left
@@ -119,7 +119,7 @@ liveScreen.addEventListener('pointerdown', (e) => {
     gesture.timer = setTimeout(() => {
       if (gesture.max !== 1) return;
       gesture.longFired = true;
-      VOICE ? ask() : togglePause();
+      VOICE_QUESTIONS ? ask() : togglePause();
     }, LONG_PRESS_MS);
   }
   gesture.max = Math.max(gesture.max, gesture.pointers.size);
@@ -130,7 +130,7 @@ liveScreen.addEventListener('pointerup', (e) => {
   clearTimeout(gesture.timer);
   if (gesture.longFired || gesture.cancelled) return;
   if (gesture.max >= 2) return toggleOnline();
-  if (!VOICE) return describeNow();
+  if (!VOICE_QUESTIONS) return describeNow();
   // Voice on: double tap = pause, so a single tap waits briefly to see if a second one follows.
   if (gesture.tapTimer) {
     clearTimeout(gesture.tapTimer);
@@ -153,17 +153,17 @@ liveScreen.addEventListener('contextmenu', (e) => e.preventDefault());
 window.addEventListener('keydown', (e) => {
   if (liveScreen.classList.contains('hidden') || e.repeat) return;
   if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); describeNow(); }
-  else if ((e.key === 'q' || e.key === 'Q') && VOICE) ask();
+  else if ((e.key === 'q' || e.key === 'Q') && VOICE_QUESTIONS) ask();
   else if (e.key === 'p' || e.key === 'P') togglePause();
   else if (e.key === 'o' || e.key === 'O') toggleOnline();
 });
 
-const resumeHint = () => (VOICE ? 'Paused. Double tap to resume.' : 'Paused. Hold the screen to resume.');
+const resumeHint = () => (VOICE_QUESTIONS ? 'Paused. Double tap to resume.' : 'Paused. Hold the screen to resume.');
 
 function describeNow() {
   vibrate(30);
   if (paused) return say(resumeHint(), { interrupt: true });
-  speakSmart(summarize(visible), 'summary', { interrupt: true });
+  speakSmart(summarize(visible, { varied: VOICE.varied }), 'summary', { interrupt: true });
 }
 
 // --- Voice questions (FEATURES.voiceQuestions) ------------------------------
@@ -409,9 +409,10 @@ function updateStatus(frameTime, force = false) {
   $('st-faces').textContent = `${visible.length} ${visible.length === 1 ? 'person' : 'people'}`;
   if (force || frameTime - perf.windowStart >= 1000) {
     // Busy flags: while any is on, automatic announcements wait. Shown for debugging.
+    const voice = !kokoro ? ` · voice: ${voiceName()}` : kokoro.state.ready ? ' · voice: kokoro' : kokoro.state.failed ? ' · voice: system (kokoro failed)' : ` · voice: loading ${kokoro.state.loadPct}%`;
     const busy = [isSpeaking() && 'speaking', onlinePending && 'gemini', listening && 'listening', online.state.busy && 'net'].filter(Boolean);
     $('st-perf').textContent =
-      `${perf.frames}fps · vision ${perf.faceMs.toFixed(0)}ms · emo ${perf.emoMs.toFixed(0)}ms` + (busy.length ? ` · busy: ${busy.join(',')}` : '');
+      `${perf.frames}fps · vision ${perf.faceMs.toFixed(0)}ms · emo ${perf.emoMs.toFixed(0)}ms` + voice + (busy.length ? ` · busy: ${busy.join(',')}` : '');
     const st = online.state;
     const isOnline = st.enabled && st.available;
     const mode = $('st-mode');
