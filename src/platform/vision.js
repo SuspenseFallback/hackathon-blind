@@ -145,34 +145,3 @@ export function blendshapeMap(classifications) {
   for (const c of classifications?.categories ?? []) map[c.categoryName] = c.score;
   return map;
 }
-
-const TORSO_SIZE = 16;
-const torsoCanvas = document.createElement('canvas');
-torsoCanvas.width = torsoCanvas.height = TORSO_SIZE;
-const torsoCtx = torsoCanvas.getContext('2d', { willReadFrequently: true });
-
-/**
- * RGBA pixels of the middle of someone's chest (their shirt), from pose
- * landmarks. Returns null if the shoulders aren't clearly visible.
- */
-export function sampleTorso(source, pose) {
-  const W = source.videoWidth || source.naturalWidth || source.width;
-  const H = source.videoHeight || source.naturalHeight || source.height;
-  const ls = pose[11], rs = pose[12], lh = pose[23], rh = pose[24];
-  if ((ls.visibility ?? 1) < 0.6 || (rs.visibility ?? 1) < 0.6) return null;
-
-  const shW = Math.abs(ls.x - rs.x) * W;
-  const shY = ((ls.y + rs.y) / 2) * H;
-  const hipsVisible = (lh.visibility ?? 1) > 0.5 && (rh.visibility ?? 1) > 0.5;
-  const bottom = hipsVisible ? ((lh.y + rh.y) / 2) * H : shY + shW * 1.1;
-
-  // Inner part of the torso: avoids arms, background and the neck.
-  const x0 = Math.min(ls.x, rs.x) * W + shW * 0.2;
-  const x1 = Math.max(ls.x, rs.x) * W - shW * 0.2;
-  const y0 = shY + shW * 0.15;
-  const y1 = Math.min(bottom - shW * 0.1, H);
-  if (x1 - x0 < 8 || y1 - y0 < 8 || x0 < 0 || x1 > W || y0 > H) return null;
-
-  torsoCtx.drawImage(source, x0, y0, x1 - x0, y1 - y0, 0, 0, TORSO_SIZE, TORSO_SIZE);
-  return torsoCtx.getImageData(0, 0, TORSO_SIZE, TORSO_SIZE).data;
-}

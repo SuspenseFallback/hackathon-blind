@@ -35,15 +35,13 @@ export function personName(track, visible) {
   return `the person ${pos}`;
 }
 
-const wearing = (t) => (t.state.color ? `, wearing ${t.state.color}` : '');
-
 /**
  * Sentence subject. With a letter: "Person A, on your left," ; without: "The person on your left".
  */
-function subject(t, all, { withColor = false } = {}) {
+function subject(t, all) {
   const L = t.state.person?.letter;
   if (!L) return cap(personName(t, all));
-  return `Person ${L}, ${positionOf(t, all)}${withColor ? wearing(t) : ''},`;
+  return `Person ${L}, ${positionOf(t, all)},`;
 }
 
 // v(they, singular, plural): "is waving" vs "are waving" depending on the subject.
@@ -89,10 +87,10 @@ export function summarize(visible, { varied = false } = {}) {
   if (visible.length === 1) {
     const t = visible[0];
     const who = t.state.person?.letter ? `Person ${t.state.person.letter} is` : 'One person';
-    return `${who} ${zonePhrase(horizontalZone(t.box))}, ${distanceBand(t.box)}${wearing(t)}. They ${describePerson(t, { they: true })}.`;
+    return `${who} ${zonePhrase(horizontalZone(t.box))}, ${distanceBand(t.box)}. They ${describePerson(t, { they: true })}.`;
   }
   const sorted = [...visible].sort((a, b) => centerX(a) - centerX(b));
-  const parts = sorted.map((t) => `${subject(t, visible, { withColor: true })} ${describePerson(t)}.`);
+  const parts = sorted.map((t) => `${subject(t, visible)} ${describePerson(t)}.`);
   const n = visible.length;
   const count = pick('count', [`${n} people.`, `I can see ${numberWord(n)} people.`, `There are ${numberWord(n)} people.`], varied);
   return `${count} ${parts.join(' ')}`;
@@ -176,20 +174,12 @@ export function createAnnouncer({ cooldownMs = 2500, personCooldownMs = 4000, in
       const p = t.state.person;
       if (!p) {
         const who = all.length > 1 ? 'Someone else is' : 'Someone is';
-        return `${who} ${where}, ${distanceBand(t.box)}${wearing(t)}. ${desc}`;
+        return `${who} ${where}, ${distanceBand(t.box)}. ${desc}`;
       }
-      if (p.returning) {
-        return pick('back', [
-          `Person ${p.letter} is back, ${where}. ${desc}`,
-          `Person ${p.letter}'s back, ${where}. ${desc}`,
-          `Looks like Person ${p.letter} is back, ${where}. ${desc}`,
-        ], varied);
-      }
-      if (p.ambiguous) return `Someone is ${where}${wearing(t)}. I can't tell who, so I'll call them Person ${p.letter}. ${desc}`;
       return pick('new', [
-        `Someone new is ${where}${wearing(t)}. I'll call them Person ${p.letter}. ${desc}`,
-        `There's someone new ${where}${wearing(t)}. Let's call them Person ${p.letter}. ${desc}`,
-        `New person ${where}${wearing(t)}. That's Person ${p.letter}. ${desc}`,
+        `Someone new is ${where}. I'll call them Person ${p.letter}. ${desc}`,
+        `There's someone new ${where}. Let's call them Person ${p.letter}. ${desc}`,
+        `New person ${where}. That's Person ${p.letter}. ${desc}`,
       ], varied);
     }
 

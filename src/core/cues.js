@@ -1,4 +1,5 @@
 // Body-language and gaze cues from MediaPipe landmarks. Pure logic.
+
 // Pose landmark indices (MediaPipe BlazePose):
 const NOSE = 0, L_SH = 11, R_SH = 12, L_EL = 13, R_EL = 14, L_WR = 15, R_WR = 16, L_HIP = 23, R_HIP = 24;
 // Face mesh indices:

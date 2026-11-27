@@ -4,8 +4,7 @@
 <html><body style="font:14px monospace;background:#111;color:#eee">
 <pre id="out">running…</pre>
 <script type="module">
-import { createVisionModels, detectPeople, sampleTorso } from '/src/platform/vision.js';
-import { signatureFromPixels, describeColor, similarity } from '/src/core/appearance.js';
+import { createVisionModels, detectPeople } from '/src/platform/vision.js';
 import { boxFromLandmarks, horizontalZone } from '/src/core/position.js';
 import { createTracker } from '/src/core/tracker.js';
 const out = document.getElementById('out');
@@ -32,10 +31,6 @@ try {
       ms += performance.now() - t0;
       people = tracker.update(r.faces.map((f) => ({ box: boxFromLandmarks(f.landmarks), ...f })), k * 66).visible;
     }
-    const sigs = r.poses.map((p) => { const px = sampleTorso(c, p); return px ? signatureFromPixels(px) : null; });
-    const colors = r.poses.map((p, i) => `${(p[0].x < 0.5 ? 'left' : 'right')}=${describeColor(sigs[i])}`).join(' ');
-    const sim = sigs.length === 2 ? similarity(sigs[0], sigs[1]).toFixed(2) : '-';
-    log(`  clothing: ${colors}, similarity between them ${sim}`);
     log(`person ${personH}px: faces=${r.faces.length} (crop ${r.faces.filter((f) => f.viaCrop).length}), tracked people=${people.length} [${people.map((p) => horizontalZone(p.box)).join(', ')}], ${(ms / 10).toFixed(0)}ms/frame`);
   }
   log('DONE');

@@ -37,9 +37,6 @@ export function answerOffline(question, visible) {
   if (/\b(wave|waving|hand|handshake|shake)\b/.test(q)) {
     return about((t) => (c(t).handOut ? 'is holding out a hand' : c(t).waving ? 'is waving' : c(t).handRaised ? 'has a hand raised' : "isn't waving or holding out a hand"));
   }
-  if (/\b(wear|wearing|shirt|clothes|clothing|dressed)\b/.test(q)) {
-    return about((t) => (t.state.color ? `is wearing ${t.state.color}` : "I can't see their clothes clearly"));
-  }
   if (/\b(how many|who('s| is)|anyone|anybody|people)\b/.test(q) && targets === visible) {
     return summarize(visible);
   }

@@ -5,7 +5,7 @@ import { describeWithGemini } from '../server/gemini.js';
 
 const realFetch = globalThis.fetch;
 const reply = (status, body) => ({ ok: status < 300, status, json: async () => body, text: async () => JSON.stringify(body) });
-const req = { kind: 'intro', draft: "Someone new is on your left. I'll call them Person A. They look happy.", image: 'BASE64', people: [{ label: 'A', position: 'on your left', emotion: 'happy', cues: [], color: 'blue' }] };
+const req = { kind: 'intro', draft: "Someone new is on your left. I'll call them Person A. They look happy.", image: 'BASE64', people: [{ label: 'A', position: 'on your left', emotion: 'happy', cues: [] }] };
 
 test('sends image + prompt, parses text, strips markdown', async (t) => {
   let sent;
@@ -16,7 +16,7 @@ test('sends image + prompt, parses text, strips markdown', async (t) => {
   assert.match(sent.url, /models\/gemini-3\.5-flash-lite:generateContent$/);
   assert.equal(sent.opts.headers['x-goog-api-key'], 'k');
   const parts = sent.body.contents[0].parts;
-  assert.match(parts[0].text, /Person A: on your left; on-device reading: happy; wearing blue/);
+  assert.match(parts[0].text, /Person A: on your left; on-device reading: happy/);
   assert.deepEqual(parts[1], { inlineData: { mimeType: 'image/jpeg', data: 'BASE64' } });
   assert.equal(sent.body.generationConfig.thinkingConfig.thinkingLevel, 'minimal');
 });

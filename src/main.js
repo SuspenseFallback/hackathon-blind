@@ -1,5 +1,5 @@
 import { startCamera, keepScreenOn } from './platform/camera.js';
-import { createVisionModels, detectPeople, sampleTorso } from './platform/vision.js';
+import { createVisionModels, detectPeople } from './platform/vision.js';
 import { createEmotionModel } from './platform/emotion.js';
 import { speak, unlockSpeech, vibrate, isSpeaking, unlockAudio, beep, stopSpeaking } from './platform/speech.js';
 import { canListen, listenOnce } from './platform/listen.js';
@@ -7,21 +7,17 @@ import { canRecord, recordQuestion } from './platform/recorder.js';
 import { answerOffline } from './core/offline-answer.js';
 import { FEATURES, ACTIONABLE_SCAN_MS, VOICE } from './config.js';
 import { createOverlay, EMOTION_COLORS } from './ui/overlay.js';
-import { boxFromLandmarks, horizontalZone } from './core/position.js';
+import { boxFromLandmarks } from './core/position.js';
 import { createTracker } from './core/tracker.js';
 import { updateCues, matchPose } from './core/cues.js';
 import { smoothProbs, describeEmotion, stabilize } from './core/emotion-fusion.js';
 import { createAnnouncer, summarize, positionOf } from './core/announcer.js';
 import { createOnlineDescriber, captureLabeledFrame } from './platform/online.js';
-import { signatureFromPixels, blendSignature, describeColor } from './core/appearance.js';
-import { createPeopleRegistry } from './core/people.js';
 
 // Run rates, tuned to keep a phone cool.
 const FACE_FPS = 15;
 const EMOTION_MIN_INTERVAL_MS = 200; // per person, ~5 fps max
 const EMOTION_HOLD_MS = 1200; // a new expression must hold this long before it counts
-const CLOTHING_SAMPLE_MS = 400; // how often to sample each person's shirt color
-const IDENTIFY_AFTER_MS = 1200; // decide who someone is by then, even without a clothing sample
 
 // Online mode (Gemini): how long to wait before falling back to the offline sentence.
 const INTRO_TIMEOUT_MS = 2500;
@@ -69,7 +65,10 @@ Promise.all([
 const overlay = createOverlay($('overlay'), video);
 const tracker = createTracker();
 const announcer = createAnnouncer({ actionable: FEATURES.actionableCues, varied: VOICE.varied });
-const registry = createPeopleRegistry(); // in memory only, cleared when the app closes
+// Person A, B, C... while they're in view. Someone who leaves and comes back gets
+// a new letter (recognizing returning people could come later via face recognition).
+const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+let nextLetter = 0;
 
 // 2. Tap anywhere to start.
 startScreen.addEventListener('click', async () => {
@@ -285,7 +284,6 @@ function peopleForOnline() {
     position: positionOf(t, visible),
     emotion: t.state.emotion?.phrase,
     cues: Object.entries(t.state.cues || {}).filter(([k, on]) => on && CUE_LABELS[k]).map(([k]) => CUE_LABELS[k]),
-    color: t.state.color,
   }));
 }
 const withoutBoxes = (people) => people.map(({ box, ...p }) => p);
@@ -375,15 +373,11 @@ function loop(frameTime) {
   const { visible: v, events } = tracker.update(detections, now);
   visible = v;
 
-  for (const e of events) {
-    if (e.type === 'left' && e.track.state.person) registry.left(e.track.state.person.letter, horizontalZone(e.track.box), now);
-  }
-
   for (const t of visible) {
     const s = t.state;
     const pose = matchPose(t.box, poses);
     s.cues = updateCues(s, { box: t.box, faceLandmarks: t.det.landmarks, pose, blendshapes: t.det.blendshapes }, now, { actionable: FEATURES.actionableCues });
-    updateIdentity(t, pose, now);
+    t.state.person ??= { letter: LETTERS[nextLetter++ % LETTERS.length] };
     const probs = s.probs || (emotionModel ? null : FALLBACK_PROBS);
     if (probs) s.emotion = stabilize(s, describeEmotion(probs, t.det.blendshapes), now, EMOTION_HOLD_MS);
   }
@@ -399,24 +393,6 @@ function loop(frameTime) {
 
   overlay.draw(visible.map(toOverlay));
   updateStatus(frameTime);
-}
-
-// Clothing color + who this is (Person A, B, ...; recognizes people who come back).
-function updateIdentity(t, pose, now) {
-  const s = t.state;
-  if (pose && now - (s.colorAt ?? 0) >= CLOTHING_SAMPLE_MS) {
-    s.colorAt = now;
-    const px = sampleTorso(video, pose);
-    if (px) {
-      s.sig = blendSignature(s.sig, signatureFromPixels(px));
-      s.sigN = (s.sigN ?? 0) + 1;
-      s.color = describeColor(s.sig);
-      if (s.person) registry.update(s.person.letter, s.sig);
-    }
-  }
-  if (!s.person && ((s.sigN ?? 0) >= 2 || now - t.firstSeen >= IDENTIFY_AFTER_MS)) {
-    s.person = registry.identify(s.sig ?? null, horizontalZone(t.box), now);
-  }
 }
 
 // Runs the emotion model on whichever person has waited longest.
@@ -446,7 +422,7 @@ function toOverlay(t) {
     box: t.box,
     color: EMOTION_COLORS[emo?.key] || '#cbd5e1',
     label: `${t.state.person?.letter ?? '?'} · ${emo ? `${emo.label} ${Math.round(emo.confidence * 100)}%` : '…'}`,
-    sub: [t.state.color, ...cues.map(([k]) => CUE_LABELS[k])].filter(Boolean).join(' · '),
+    sub: cues.map(([k]) => CUE_LABELS[k]).join(' · '),
   };
 }
 

@@ -5,12 +5,10 @@
 <pre id="out">running…</pre>
 <img id="sent" style="max-width:512px;display:block;margin-top:8px">
 <script type="module">
-import { createVisionModels, detectPeople, sampleTorso } from '/src/platform/vision.js';
+import { createVisionModels, detectPeople } from '/src/platform/vision.js';
 import { createEmotionModel } from '/src/platform/emotion.js';
 import { boxFromLandmarks } from '/src/core/position.js';
 import { describeEmotion } from '/src/core/emotion-fusion.js';
-import { signatureFromPixels, describeColor } from '/src/core/appearance.js';
-import { matchPose } from '/src/core/cues.js';
 import { summarize, positionOf } from '/src/core/announcer.js';
 import { captureLabeledFrame } from '/src/platform/online.js';
 const out = document.getElementById('out');
@@ -29,14 +27,12 @@ try {
   for (const [i, f] of faces.entries()) {
     const box = boxFromLandmarks(f.landmarks);
     const r = await emo.classify(c, box);
-    const pose = matchPose(box, poses);
-    const px = pose && sampleTorso(c, pose);
-    tracks.push({ box, state: { person: { letter: 'AB'[i] }, emotion: describeEmotion(r.probs, f.blendshapes), color: px ? describeColor(signatureFromPixels(px)) : null, cues: {} } });
+    tracks.push({ box, state: { person: { letter: 'AB'[i] }, emotion: describeEmotion(r.probs, f.blendshapes), cues: {} } });
   }
   tracks.sort((a, b) => a.box.x - b.box.x).forEach((t, i) => (t.state.person.letter = 'AB'[i]));
   const draft = summarize(tracks);
   log(`on-device draft: ${draft}`);
-  const people = tracks.map((t) => ({ label: t.state.person.letter, box: t.box, position: positionOf(t, tracks), emotion: t.state.emotion.phrase, cues: [], color: t.state.color }));
+  const people = tracks.map((t) => ({ label: t.state.person.letter, box: t.box, position: positionOf(t, tracks), emotion: t.state.emotion.phrase, cues: [] }));
   const image = captureLabeledFrame(c, people);
   document.getElementById('sent').src = 'data:image/jpeg;base64,' + image;
   log(`image sent: ${(image.length * 0.75 / 1024).toFixed(0)} KB`);
@@ -45,7 +41,7 @@ try {
   await fetch('/api/describe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"kind":"warmup"}' });
   log(`warm-up: ${(performance.now() - w0).toFixed(0)}ms`);
 
-  const introDraft = "Someone new is on your right, wearing black. I'll call them Person B. They look happy.";
+  const introDraft = "Someone new is on your right. I'll call them Person B. They look happy.";
   const calls = [
     { kind: 'intro', focus: 'B', draft: introDraft, actionable: true },
     { kind: 'summary', draft, actionable: true },

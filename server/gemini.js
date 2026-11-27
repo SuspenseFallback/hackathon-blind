@@ -22,7 +22,7 @@ const ACTIONABLE_RULES = `
 
 export function buildPrompt({ kind, draft, people = [], focus, question, audio, actionable }) {
   const lines = people.map(
-    (p) => `- Person ${p.label}: ${p.position}; on-device reading: ${p.emotion || 'unknown'}${p.cues?.length ? `; ${p.cues.join(', ')}` : ''}${p.color ? `; wearing ${p.color}` : ''}`
+    (p) => `- Person ${p.label}: ${p.position}; on-device reading: ${p.emotion || 'unknown'}${p.cues?.length ? `; ${p.cues.join(', ')}` : ''}`
   );
   const readings = `On-device readings (may be wrong; trust the image):\n${lines.join('\n') || '- nobody detected'}`;
 
