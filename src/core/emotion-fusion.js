@@ -6,13 +6,13 @@
 // hear (e.g. "disgusted"), so those need much stronger evidence.
 // If the top emotion misses its bar, the next one that passes is used, else neutral.
 export const MIN_CONFIDENCE = {
-  happiness: 0,
+  happiness: 0.15,
   surprise: 0.3,
   sadness: 0.45,
   fear: 0.45,
   anger: 0.5,
-  contempt: 0.6,
-  disgust: 0.75,
+  contempt: 0.5,
+  disgust: 0.65,
 };
 
 /** Blend new classifier probabilities into the person's running average. */
