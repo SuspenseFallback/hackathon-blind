@@ -5,7 +5,8 @@ import { keepScreenOn, startCamera } from './platform/camera.js';
 import { createEmotionModel } from './platform/emotion.js';
 import { canListen, listenOnce } from './platform/listen.js';
 import { canRecord, recordQuestion } from './platform/recorder.js';
-import { beep, isSpeaking, speak, stopSpeaking, unlockAudio, unlockSpeech, vibrate } from './platform/speech.js';
+import { beep, isSpeaking as isDeviceSpeaking, speak, stopSpeaking, unlockAudio, unlockSpeech, vibrate } from './platform/speech.js';
+import { createCartesiaTts } from './platform/cartesia.js';
 import { createVisionModels, detectPeople } from './platform/vision.js';
 
 import { createAnnouncer, positionOf, summarize } from './core/announcer.js';
@@ -19,10 +20,10 @@ import { createOverlay } from './ui/overlay.js';
 
 // * all constants imported here
 import {
-  ACTIONABLE_SCAN_MS, CUE_LABELS, EMOTION_COLORS,
+  CUE_LABELS, EMOTION_COLORS,
   EMOTION_HOLD_MS, EMOTION_MIN_INTERVAL_MS, FACE_FPS, FALLBACK_PROBS,
   FEATURES, INTRO_TIMEOUT_MS, LISTEN_END_TONE_HZ, LISTEN_START_TONE_HZ,
-  PERSON_LETTERS, QUESTION_TIMEOUT_MS, SCAN_TIMEOUT_MS,
+  PERSON_LETTERS, QUESTION_TIMEOUT_MS,
   SUMMARY_TIMEOUT_MS, VOICE,
 } from './constants.js';
 
@@ -34,11 +35,46 @@ const startScreen = $('start-screen');
 const liveScreen = $('live-screen');
 const video = $('video');
 const caption = $('caption');
+const cartesiaToggle = $('tts-toggle');
 
 let vision = null;
 let emotionModel = null;
 let delegate = '';
 const online = createOnlineDescriber();
+const cartesiaTts = createCartesiaTts();
+const cartesiaWasEnabled = localStorage.getItem('tts-provider') === 'cartesia';
+let cartesiaEnabled = false;
+cartesiaToggle.checked = false;
+cartesiaTts.checkAvailability().then((available) => {
+  cartesiaToggle.disabled = !available;
+  cartesiaToggle.title = available ? 'Use Cartesia-generated speech' : cartesiaTts.state.error?.message || 'Cartesia is unavailable';
+  if (available && cartesiaWasEnabled) {
+    cartesiaEnabled = true;
+    cartesiaToggle.checked = true;
+  } else if (!available && cartesiaWasEnabled) {
+    localStorage.setItem('tts-provider', 'device');
+  }
+});
+
+cartesiaToggle.addEventListener('change', () => {
+  cartesiaEnabled = cartesiaToggle.checked;
+  localStorage.setItem('tts-provider', cartesiaEnabled ? 'cartesia' : 'device');
+  stopAllSpeech();
+  const message = cartesiaEnabled ? 'Cartesia voice enabled.' : 'Device voice enabled.';
+  caption.textContent = message;
+  caption.dataset.source = 'offline';
+  announcer.markSpoken(clock());
+  speak(message, { interrupt: true });
+});
+
+function isSpeaking() {
+  return isDeviceSpeaking() || cartesiaTts.isSpeaking();
+}
+
+function stopAllSpeech() {
+  stopSpeaking();
+  cartesiaTts.stop();
+}
 
 // * 1. Load models as soon as the page opens, so "Start" is instant.
 startScreen.disabled = true;
@@ -65,7 +101,7 @@ Promise.all([
 
 const overlay = createOverlay($('overlay'), video);
 const tracker = createTracker();
-const announcer = createAnnouncer({ actionable: FEATURES.actionableCues, varied: VOICE.varied });
+const announcer = createAnnouncer({ varied: VOICE.varied });
 // Person A, B, C... while they're in view. Someone who leaves and comes back gets
 // a new letter (recognizing returning people could come later via face recognition).
 let nextLetter = 0;
@@ -106,7 +142,6 @@ let visible = [];
 let onlinePending = false;
 let listening = false;
 let listeningSince = 0;
-let userRequestSeq = 0; // bumps on every user request, so stale background scans are dropped
 
 // * 3a: Pause logic.
 
@@ -158,8 +193,7 @@ async function ask() {
   if (!useWebSpeech && !canRecord) return say("Voice questions aren't supported in this browser.", { interrupt: true });
   // Safety net: if a previous listen somehow never finished, don't block forever.
   if (listening && performance.now() - listeningSince < 12000) return;
-  userRequestSeq++;
-  stopSpeaking(); // don't let it hear itself
+  stopAllSpeech(); // don't let it hear itself
   listening = true;
   vibrate(50);
   beep(LISTEN_START_TONE_HZ);
@@ -208,7 +242,7 @@ async function answerSpokenAudio(audio) {
   try {
     const people = peopleForOnline();
     res = await online.describe(
-      { kind: 'question', audio, draft: summarize(visible), actionable: FEATURES.actionableCues, people: withoutBoxes(people), image: captureLabeledFrame(video, people) },
+      { kind: 'question', audio, draft: summarize(visible), people: withoutBoxes(people), image: captureLabeledFrame(video, people) },
       QUESTION_TIMEOUT_MS + 2000, // audio takes a little longer to process
       { force: true, full: true }
     );
@@ -240,7 +274,19 @@ function say(text, { interrupt = false, source = 'offline' } = {}) {
   caption.textContent = text;
   caption.dataset.source = source;
   announcer.markSpoken(clock());
-  speak(text, { interrupt });
+  if (!cartesiaEnabled) return speak(text, { interrupt });
+  if (interrupt) stopSpeaking();
+  cartesiaTts.speak(text, { interrupt }).catch((error) => {
+    if (error.name === 'AbortError' || !cartesiaEnabled) return;
+    console.error('Cartesia TTS failed; falling back to the device voice', error);
+    cartesiaEnabled = false;
+    cartesiaToggle.checked = false;
+    localStorage.setItem('tts-provider', 'device');
+    const notice = 'Cartesia is unavailable, so I will use the device voice.';
+    caption.textContent = `${notice} ${text}`;
+    caption.dataset.source = source;
+    speak(`${notice} ${text}`, { interrupt });
+  });
 }
 
 /** What Gemini gets about each person (plus the box, used to draw labels on the frame). */
@@ -264,7 +310,6 @@ const TIMEOUTS = { summary: SUMMARY_TIMEOUT_MS, question: QUESTION_TIMEOUT_MS, i
  */
 async function speakSmart(draft, kind, { interrupt = false, focus, question } = {}) {
   const userAsked = kind === 'summary' || kind === 'question';
-  if (userAsked) userRequestSeq++;
   if (!online.usable() || (online.state.busy && !userAsked) || !video.videoWidth) {
     return say(draft, { interrupt });
   }
@@ -275,7 +320,7 @@ async function speakSmart(draft, kind, { interrupt = false, focus, question } = 
     const people = peopleForOnline();
     const image = captureLabeledFrame(video, people);
     text = await online.describe(
-      { kind, draft, focus, question, actionable: FEATURES.actionableCues, people: withoutBoxes(people), image },
+      { kind, draft, focus, question, people: withoutBoxes(people), image },
       TIMEOUTS[kind],
       { force: userAsked } // the user asked: don't wait behind a background scan
     );
@@ -286,34 +331,6 @@ async function speakSmart(draft, kind, { interrupt = false, focus, question } = 
   }
   if (paused) return;
   say(text ?? draft, { interrupt, source: text ? 'online' : 'offline' });
-}
-
-// --- Online actionable scan (FEATURES.actionableCues) -----------------------
-// Every ACTIONABLE_SCAN_MS while people are in view and nothing else is happening,
-// Gemini checks for something the user should respond to. It replies NONE when
-// there's nothing, and the app stays silent.
-let lastScanAt = 0;
-let lastScanKey = '';
-
-function maybeScan(now) {
-  if (!FEATURES.actionableCues || !online.usable() || online.state.busy) return;
-  if (!visible.length || paused || listening || onlinePending || isSpeaking()) return;
-  if (now - lastScanAt < ACTIONABLE_SCAN_MS) return;
-  lastScanAt = now;
-  const seq = userRequestSeq;
-  const people = peopleForOnline();
-  online
-    .describe({ kind: 'scan', actionable: true, people: withoutBoxes(people), image: captureLabeledFrame(video, people) }, SCAN_TIMEOUT_MS)
-    .then((text) => {
-      if (!text || /^none\b/i.test(text.trim())) return;
-      // Drop it if the user asked something meanwhile, or the app is busy talking.
-      if (seq !== userRequestSeq || paused || listening || isSpeaking()) return;
-      // Don't repeat the same news (compare the first few words).
-      const key = text.toLowerCase().replace(/[^a-z ]/g, '').split(' ').slice(0, 6).join(' ');
-      if (key === lastScanKey) return;
-      lastScanKey = key;
-      say(text, { source: 'online' });
-    });
 }
 
 /** Time that stands still while paused. */
@@ -330,7 +347,7 @@ function loop(frameTime) {
   const now = clock();
   frameNo++;
 
-  // Faces (near: full frame; far: pose-guided head crops) + body poses
+  // Faces and poses (poses also associate hand gestures with a person)
   const t0 = performance.now();
   const { faces, poses, hands } = detectPeople(vision, video, t0, { refreshBodies: frameNo % 2 === 0 });
   perf.faceMs = perf.faceMs * 0.8 + (performance.now() - t0) * 0.2;
@@ -343,13 +360,7 @@ function loop(frameTime) {
   for (const t of visible) {
     const s = t.state;
     const pose = matchPose(t.box, poses);
-    s.cues = updateCues(s, {
-      box: t.box,
-      faceLandmarks: t.det.landmarks,
-      pose,
-      hands: matchHands(pose, hands, poses),
-      blendshapes: t.det.blendshapes,
-    }, now, { actionable: FEATURES.actionableCues });
+    s.cues = updateCues(s, { hands: matchHands(pose, hands, poses) }, now);
     t.state.person ??= { letter: PERSON_LETTERS[nextLetter++ % PERSON_LETTERS.length] };
     const probs = s.probs || (emotionModel ? null : FALLBACK_PROBS);
     if (probs) s.emotion = stabilize(s, describeEmotion(probs, t.det.blendshapes), now, EMOTION_HOLD_MS);
@@ -362,8 +373,6 @@ function loop(frameTime) {
     if (announcer.lastKind === 'intro') speakSmart(text, 'intro', { focus: announcer.lastTrack?.state.person?.letter });
     else say(text);
   }
-  maybeScan(now);
-
   overlay.draw(visible.map(toOverlay));
   updateStatus(frameTime);
 }
@@ -384,10 +393,7 @@ function scheduleEmotion(now) {
 
 function toOverlay(t) {
   const emo = t.state.emotion;
-  const cues = Object.entries(t.state.cues || {}).filter(([k, on]) =>
-    on && CUE_LABELS[k] &&
-    !(k === 'handRaised' && (t.state.cues.waving || t.state.cues.thumbsUp || t.state.cues.thumbsDown))
-  );
+  const cues = Object.entries(t.state.cues || {}).filter(([k, on]) => on && CUE_LABELS[k]);
   return {
     box: t.box,
     color: EMOTION_COLORS[emo?.key] || '#cbd5e1',

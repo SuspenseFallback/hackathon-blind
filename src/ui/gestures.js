@@ -14,8 +14,14 @@ export function installGestures({
   clearTimer = clearTimeout,
 }) {
   const gesture = { pointers: new Set(), max: 0, timer: null, longFired: false, tapTimer: null };
+  const controlPointers = new Set();
+  const isGestureControl = (event) => event.target?.closest?.('[data-gesture-ignore]');
 
   liveScreen.addEventListener('pointerdown', (e) => {
+    if (isGestureControl(e)) {
+      controlPointers.add(e.pointerId);
+      return;
+    }
     gesture.pointers.add(e.pointerId);
     if (gesture.pointers.size === 1) {
       gesture.max = 1;
@@ -34,6 +40,7 @@ export function installGestures({
   });
 
   liveScreen.addEventListener('pointerup', (e) => {
+    if (controlPointers.delete(e.pointerId) || isGestureControl(e)) return;
     if (!gesture.pointers.delete(e.pointerId) || gesture.pointers.size) return;
     clearTimer(gesture.timer);
 
@@ -55,6 +62,7 @@ export function installGestures({
 
   keyboardTarget.addEventListener('keydown', (e) => {
     if (liveScreen.classList.contains('hidden') || e.repeat) return;
+    if (isGestureControl(e)) return;
     if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); onDescribe(); }
     else if ((e.key === 'q' || e.key === 'Q') && voiceQuestions) onAsk();
     else if (e.key === 'p' || e.key === 'P') onPause();
@@ -62,6 +70,7 @@ export function installGestures({
   });
 
   liveScreen.addEventListener('pointercancel', (e) => {
+    if (controlPointers.delete(e.pointerId)) return;
     gesture.pointers.delete(e.pointerId);
     if (gesture.max > 1) clearTimer(gesture.timer);
     gesture.cancelled = true;

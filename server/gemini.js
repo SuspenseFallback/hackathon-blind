@@ -2,33 +2,27 @@
 // Used by the Vite dev server (vite.config.js) and by Vercel (api/describe.js).
 
 import {
-  GEMINI_DEFAULT_MODEL, GEMINI_TIMEOUT_MS, GEMINI_TEMPERATURE, GEMINI_SCAN_TEMPERATURE, GEMINI_MAX_TOKENS,
+  GEMINI_DEFAULT_MODEL, GEMINI_TIMEOUT_MS, GEMINI_TEMPERATURE, GEMINI_MAX_TOKENS,
   GEMINI_MAX_TOKENS_AUDIO, RATE_LIMIT_PER_MINUTE, RATE_LIMIT_PER_DAY, MAX_REQUEST_BYTES,
 } from '../src/constants.js';
 
 
-const SYSTEM = `You are the eyes of a blind person, speaking into their earpiece in real time.
-Describe the people in the photo: facial expression, emotion, and body language that matters socially
-(smiling at them, waving, arms crossed, looking away, leaning in, what their hands are doing).
-Rules:
-- 1 or 2 short sentences, at most 35 words in total. Plain spoken English, no lists, no markdown.
-- Refer to people by the label drawn on their box (Person A, Person B, ...) and where they are from the user's point of view (on your left / in front of you / on your right).
-- Hedge: "looks", "seems". Never state feelings as fact.
-- Do not guess names, age, ethnicity or gender. Do not describe the room unless it matters socially.
-- You get a draft from an on-device model. Keep its facts about who is new or back, and its labels and positions. Correct the emotion only if the image clearly shows otherwise, and add one useful social detail if there is one.`;
+const SYSTEM = `You are a visual scene assistant for a blind person, speaking into their earpiece.
+The photo is your primary evidence. On-device readings and the draft are fallible hints: verify them against the photo and correct or ignore them when they conflict. The photo may have person boxes and labels; use a label only when it clearly points to that person, and don't assume the tracker found everyone.
+For questions and scene summaries, consider the following framework, using only what is visible and relevant:
+- People: who is visible, where they are, their expressions, visible actions, and how they appear to interact.
+- Important objects: salient items and their visible relationship to people or the scene; skip irrelevant background details.
+- Overall atmosphere: cautiously describe the apparent mood of the scene, based on observable cues rather than claiming anyone's private feelings.
+Answer the user's question first, then add a useful observation when it helps. Distinguish what you see from what you infer; if evidence is unclear, say so rather than guessing.
+Use plain spoken English in 1 to 3 short sentences, at most 55 words, with no lists or markdown. Refer to people by a visible box label (Person A, Person B, ...) when clear, and by their position from the user's point of view (on your left / in front of you / on your right).
+Do not guess identity, age, ethnicity, gender, relationships, intentions, or health conditions. Never state emotions as facts.
+For automatic introductions, preserve the draft's new-or-returning context and person label when supported by the photo. Treat draft emotion and gesture labels as suggestions, not facts.`;
 
-// Added to the instructions when FEATURES.actionableCues is on.
-const ACTIONABLE_RULES = `
-- Lead with anything the user should respond to right now: someone holding out a hand to shake,
-  handing or offering them something, talking to them or waiting for an answer, waving or pointing at them,
-  trying to get their attention, or people talking to each other rather than to the user.
-  Say it plainly as what is happening, e.g. "Person A is holding out a hand to shake yours."`;
-
-export function buildPrompt({ kind, draft, people = [], focus, question, audio, actionable }) {
+export function buildPrompt({ kind, draft, people = [], focus, question, audio }) {
   const lines = people.map(
     (p) => `- Person ${p.label}: ${p.position}; on-device reading: ${p.emotion || 'unknown'}${p.cues?.length ? `; ${p.cues.join(', ')}` : ''}`
   );
-  const readings = `On-device readings (may be wrong; trust the image):\n${lines.join('\n') || '- nobody detected'}`;
+  const readings = `Fallible on-device hints (verify against the photo; this list may be incomplete):\n${lines.join('\n') || '- no people were labeled; inspect the photo independently'}`;
 
   let task;
   if (kind === 'question' && audio) {
@@ -36,7 +30,7 @@ export function buildPrompt({ kind, draft, people = [], focus, question, audio, 
     task = `The user asked a question out loud; it is in the attached audio clip.
 Reply in exactly this format, two lines:
 Q: <the question you heard, word for word>
-A: <your answer from the image, 1 or 2 short sentences, at most 40 words>
+A: <your answer from the image, 1 to 3 short sentences, at most 55 words>
 If the audio has no clear question, reply exactly:
 Q: (unclear)
 A: Sorry, I didn't catch that.`;
@@ -44,13 +38,9 @@ A: Sorry, I didn't catch that.`;
   }
   if (kind === 'question') {
     task = `The user asked out loud: "${String(question).slice(0, 300)}"
-Answer that question directly from the image in 1 or 2 short sentences (at most 40 words). If you can't tell from the image, say so briefly.`;
-  } else if (kind === 'scan') {
-    task = `Quick check: is anyone doing something the user should respond to right now (holding out a hand, handing them something, talking to them or waiting for an answer, waving or pointing at them)?
-If yes, say it in ONE short sentence. If not, or if you are unsure, reply with exactly: NONE`;
-    return `${task}\n${readings}`;
+Answer that question directly from the image in 1 to 3 short sentences (at most 55 words). Use relevant people, objects, visible interactions, or overall atmosphere to add insight. If you can't tell from the image, say so briefly.`;
   } else if (kind === 'summary') {
-    task = 'The user tapped to ask who is around. Briefly describe everyone, left to right.';
+    task = 'The user tapped for a scene summary. In 2 or 3 short sentences, describe the visible people and their arrangement, any important objects or clear interactions, and the apparent overall atmosphere. Include only details that are useful and supported by the photo.';
   } else {
     task = focus
       ? `Person ${focus} just appeared. Describe ONLY Person ${focus}, in one or two sentences, keeping the draft's wording about whether they are new or back.`
@@ -59,9 +49,7 @@ If yes, say it in ONE short sentence. If not, or if you are unsure, reply with e
   return `${task}\n${readings}\nDraft: "${draft}"`;
 }
 
-export function systemFor({ actionable }) {
-  return actionable ? SYSTEM + ACTIONABLE_RULES : SYSTEM;
-}
+export function systemFor() { return SYSTEM; }
 
 /**
  * request: { kind: 'summary' | 'intro', draft, people, image (base64 JPEG) }
@@ -70,11 +58,11 @@ export function systemFor({ actionable }) {
 export async function describeWithGemini(request, { apiKey, model = GEMINI_DEFAULT_MODEL, timeoutMs = GEMINI_TIMEOUT_MS } = {}) {
   if (!apiKey) throw Object.assign(new Error('GEMINI_API_KEY is not set'), { status: 503 });
   if (request?.kind === 'warmup') return warmup(apiKey, model, t0());
-  if (!request?.image || (!request?.draft && request?.kind !== 'scan')) throw Object.assign(new Error('image and draft are required'), { status: 400 });
+  if (!request?.image || !request?.draft) throw Object.assign(new Error('image and draft are required'), { status: 400 });
 
   const start = Date.now();
   const body = (withThinking) => ({
-    systemInstruction: { parts: [{ text: systemFor(request) }] },
+    systemInstruction: { parts: [{ text: systemFor() }] },
     contents: [
       {
         role: 'user',
@@ -86,7 +74,7 @@ export async function describeWithGemini(request, { apiKey, model = GEMINI_DEFAU
       },
     ],
     generationConfig: {
-      temperature: request.kind === 'scan' ? GEMINI_SCAN_TEMPERATURE : GEMINI_TEMPERATURE,
+      temperature: GEMINI_TEMPERATURE,
       maxOutputTokens: request.audio ? GEMINI_MAX_TOKENS_AUDIO : GEMINI_MAX_TOKENS,
       ...(withThinking ? { thinkingConfig: { thinkingLevel: 'minimal' } } : {}),
     },

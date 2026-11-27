@@ -4,7 +4,7 @@
 import { horizontalZone, distanceBand, zonePhrase } from './position.js';
 import { pick, numberWord } from './phrasing.js';
 import {
-  BASE_TRIGGER_CUES, ACTIONABLE_TRIGGER_CUES, URGENT_CUES as URGENT, ORDINALS,
+  GESTURE_CUES, ORDINALS,
   ANNOUNCE_COOLDOWN_MS, PERSON_COOLDOWN_MS, INTRO_WAIT_MS,
 } from '../constants.js';
 
@@ -42,27 +42,13 @@ function subject(t, all) {
   return `Person ${L}, ${positionOf(t, all)},`;
 }
 
-// v(they, singular, plural): "is waving" vs "are waving" depending on the subject.
+// v(they, singular, plural): "is giving" vs "are giving" depending on the subject.
 const v = (they, one, many) => (they ? many : one);
 
-function cueClauses(cues = {}, { includeGaze = false, they = false } = {}) {
+function cueClauses(cues = {}, { they = false } = {}) {
   const c = [];
-  if (cues.waving) c.push(`${v(they, 'is', 'are')} waving${cues.lookingAtYou ? ' at you' : ''}`);
-  else if (cues.handRaised && !cues.thumbsUp && !cues.thumbsDown) c.push(`${v(they, 'has', 'have')} a hand raised`);
   if (cues.thumbsUp) c.push(`${v(they, 'is', 'are')} giving a thumbs-up`);
   if (cues.thumbsDown) c.push(`${v(they, 'is', 'are')} giving a thumbs-down`);
-  if (cues.standingUp) c.push(`${v(they, 'is', 'are')} standing up`);
-  if (cues.sittingDown) c.push(`${v(they, 'is', 'are')} sitting down`);
-  if (cues.handOut) c.push(`${v(they, 'is', 'are')} holding out a hand, maybe for a handshake`);
-  if (cues.talkingToYou) c.push(`${v(they, 'seems', 'seem')} to be talking to you`);
-  else if (cues.talkingToOther) c.push(`${v(they, 'seems', 'seem')} to be talking to someone else`);
-  if (cues.armsCrossed) c.push(`${v(they, 'has', 'have')} their arms crossed`);
-  if (cues.handOnFace) c.push(`${v(they, 'has', 'have')} a hand on their face`);
-  if (cues.comingCloser) c.push(`${v(they, 'is', 'are')} coming closer`);
-  if (includeGaze && !cues.waving && !cues.talkingToYou && !cues.talkingToOther) {
-    if (cues.lookingAtYou) c.push(`${v(they, 'is', 'are')} looking at you`);
-    else if (cues.lookingAway) c.push(`${v(they, 'is', 'are')} looking away`);
-  }
   return c;
 }
 
@@ -72,14 +58,14 @@ function joinClauses(list) {
 }
 
 /**
- * One person's description. they=false: "looks happy and is looking at you"
+ * One person's description. they=false: "looks happy and is giving a thumbs-up"
  * (for "The person on your left ..."); they=true: "look happy and are ..." (for "They ...").
  */
-export function describePerson(track, { includeGaze = true, they = false } = {}) {
+export function describePerson(track, { they = false } = {}) {
   const emo = track.state.emotion;
   const clauses = [];
   if (emo) clauses.push(`${v(they, 'looks', 'look')} ${emo.phrase}`);
-  clauses.push(...cueClauses(track.state.cues, { includeGaze, they }));
+  clauses.push(...cueClauses(track.state.cues, { they }));
   return joinClauses(clauses) || v(they, 'is there', 'are there');
 }
 
@@ -98,8 +84,7 @@ export function summarize(visible, { varied = false } = {}) {
   return `${count} ${parts.join(' ')}`;
 }
 
-export function createAnnouncer({ cooldownMs = ANNOUNCE_COOLDOWN_MS, personCooldownMs = PERSON_COOLDOWN_MS, introWaitMs = INTRO_WAIT_MS, actionable = false, varied = false } = {}) {
-  const TRIGGER_CUES = actionable ? [...BASE_TRIGGER_CUES, ...ACTIONABLE_TRIGGER_CUES] : BASE_TRIGGER_CUES;
+export function createAnnouncer({ cooldownMs = ANNOUNCE_COOLDOWN_MS, personCooldownMs = PERSON_COOLDOWN_MS, introWaitMs = INTRO_WAIT_MS, varied = false } = {}) {
   let lastSpoke = -Infinity;
   let lastKind = null;
   let lastTrack = null;
@@ -138,13 +123,12 @@ export function createAnnouncer({ cooldownMs = ANNOUNCE_COOLDOWN_MS, personCoold
         continue;
       }
 
-      const newCues = TRIGGER_CUES.filter((c) => cues[c] && !a.cues.has(c));
+      const newCues = GESTURE_CUES.filter((c) => cues[c] && !a.cues.has(c));
       const emoChanged = emo && emo.key !== a.emotionKey;
       const recentlyDescribed = now - (a.lastAt ?? -Infinity) < personCooldownMs;
 
-      if (newCues.some((c) => URGENT.includes(c))) consider(2.5, () => update(t, visible, newCues, false));
-      else if (recentlyDescribed) continue;
-      else if (emoChanged) consider(2, () => update(t, visible, newCues, true));
+      if (recentlyDescribed) continue;
+      if (emoChanged) consider(2, () => update(t, visible, newCues, true));
       else if (newCues.length) consider(1.5, () => update(t, visible, newCues, false));
     }
 
@@ -166,7 +150,7 @@ export function createAnnouncer({ cooldownMs = ANNOUNCE_COOLDOWN_MS, personCoold
       a.introduced = true;
       a.lastAt = now;
       a.emotionKey = t.state.emotion?.key;
-      for (const c of TRIGGER_CUES) if (t.state.cues?.[c]) a.cues.add(c);
+      for (const c of GESTURE_CUES) if (t.state.cues?.[c]) a.cues.add(c);
     }
 
     function intro(t, all) {
@@ -196,14 +180,8 @@ export function createAnnouncer({ cooldownMs = ANNOUNCE_COOLDOWN_MS, personCoold
         clauses.push(pick('emotion', options, varied));
       }
       const onlyNew = Object.fromEntries(newCues.map((c) => [c, true]));
-      onlyNew.lookingAtYou = t.state.cues?.lookingAtYou;
       clauses.push(...cueClauses(onlyNew));
-      // Urgent things (waving, hand held out, talking to you) sometimes get a "Heads up".
-      const urgent = newCues.some((c) => URGENT.includes(c));
-      const prefix = urgent ? pick('urgent', ['', 'Heads up, '], varied) : '';
-      let who = subject(t, all);
-      if (prefix && who.startsWith('The ')) who = 'the' + who.slice(3);
-      return `${prefix}${who} ${joinClauses(clauses)}.`;
+      return `${subject(t, all)} ${joinClauses(clauses)}.`;
     }
   }
 

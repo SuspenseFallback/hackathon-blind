@@ -18,10 +18,14 @@ html, body { height: 100%; background: #0b0d12; color: #f2f4f8;
 #live-screen { display: flex; flex-direction: column; touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; }
 #status-strip { display: flex; gap: .8rem; justify-content: space-between; padding: .5rem .8rem;
   padding-top: max(.5rem, env(safe-area-inset-top)); font: 600 .8rem ui-monospace, monospace;
-  background: #11151d; }
+  background: #11151d; align-items: center; flex-wrap: wrap; }
 #st-live { color: #ff5d5d; }
 #st-mode { color: #9aa4b5; }
 #st-mode[data-online="true"] { color: #6ee7b7; }
+#tts-control { display: inline-flex; align-items: center; gap: .3rem; white-space: nowrap; cursor: pointer; }
+#tts-toggle { width: 1.05rem; height: 1.05rem; margin: 0; accent-color: #6ea8ff; }
+#tts-toggle:disabled { cursor: not-allowed; }
+#tts-control:has(#tts-toggle:disabled) { opacity: .5; cursor: not-allowed; }
 #st-live[data-paused="true"] { color: #facc15; }
 #caption[data-source="online"]::before { content: '☁ '; color: #6ee7b7; }
 #stage { position: relative; flex: 1; overflow: hidden; background: #000; }

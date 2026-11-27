@@ -1,4 +1,4 @@
-import { FaceLandmarker, HandLandmarker, PoseLandmarker, FilesetResolver } from '@mediapipe/tasks-vision';
+import { FaceLandmarker, GestureRecognizer, PoseLandmarker, FilesetResolver } from '@mediapipe/tasks-vision';
 import { MAX_FACES, DETECTION_CONFIDENCE, CROP_DETECTION_CONFIDENCE, HEAD_CROP_SIZE, POSE_LANDMARKS } from '../constants.js';
 
 // Everything is served from our own server (see scripts/setup-assets.mjs).
@@ -37,14 +37,18 @@ export async function createVisionModels() {
     })
   );
 
-  const hand = await withGpuFallback((delegate) =>
-    HandLandmarker.createFromOptions(fileset, {
-      baseOptions: { modelAssetPath: '/models/hand_landmarker.task', delegate },
+  const gestures = await withGpuFallback((delegate) =>
+    GestureRecognizer.createFromOptions(fileset, {
+      baseOptions: { modelAssetPath: '/models/gesture_recognizer.task', delegate },
       runningMode: 'VIDEO',
       numHands: MAX_FACES * 2,
       minHandDetectionConfidence: DETECTION_CONFIDENCE,
       minHandPresenceConfidence: DETECTION_CONFIDENCE,
       minTrackingConfidence: DETECTION_CONFIDENCE,
+      cannedGesturesClassifierOptions: {
+        categoryAllowlist: ['Thumb_Up', 'Thumb_Down'],
+        scoreThreshold: 0.6,
+      },
     })
   );
 
@@ -60,7 +64,7 @@ export async function createVisionModels() {
     })
   );
 
-  return { face: face.model, pose: pose.model, hand: hand.model, cropFace: cropFace.model, delegate: face.delegate };
+  return { face: face.model, pose: pose.model, gestures: gestures.model, cropFace: cropFace.model, delegate: face.delegate };
 }
 
 const { NOSE, L_EAR, R_EAR, L_SH, R_SH } = POSE_LANDMARKS;
@@ -80,7 +84,7 @@ const cropCtx = cropCanvas.getContext('2d');
  * refreshBodies=false reuses the previous frame's poses and head crops (to halve
  * the cost); the full-frame face model still runs every frame.
  *
- * Returns { faces: [{ landmarks, blendshapes, viaCrop }], poses: [landmarks] }.
+ * Returns detected faces, body poses, and recognized hand gestures with landmarks.
  */
 let lastPoses = [];
 let lastHands = [];
@@ -106,7 +110,8 @@ export function detectPeople(models, source, timestamp, { refreshBodies = true }
   }
 
   const poses = models.pose.detectForVideo(source, timestamp + 0.5).landmarks;
-  const hands = models.hand.detectForVideo(source, timestamp + 1).landmarks;
+  const result = models.gestures.recognizeForVideo(source, timestamp + 1);
+  const hands = result.landmarks.map((landmarks, i) => ({ landmarks, gestures: result.gestures[i] }));
   lastPoses = poses;
   lastHands = hands;
   lastCropFaces = [];

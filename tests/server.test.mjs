@@ -9,10 +9,10 @@ const req = { kind: 'intro', draft: "Someone new is on your left. I'll call them
 
 test('sends image + prompt, parses text, strips markdown', async (t) => {
   let sent;
-  globalThis.fetch = async (url, opts) => { sent = { url, opts, body: JSON.parse(opts.body) }; return reply(200, { candidates: [{ content: { parts: [{ text: '**Person A**, on your left,\n looks happy and is waving at you.' }] } }] }); };
+  globalThis.fetch = async (url, opts) => { sent = { url, opts, body: JSON.parse(opts.body) }; return reply(200, { candidates: [{ content: { parts: [{ text: '**Person A**, on your left,\n looks happy and is giving a thumbs-up.' }] } }] }); };
   t.after(() => (globalThis.fetch = realFetch));
   const out = await describeWithGemini(req, { apiKey: 'k' });
-  assert.equal(out.text, 'Person A, on your left, looks happy and is waving at you.');
+  assert.equal(out.text, 'Person A, on your left, looks happy and is giving a thumbs-up.');
   assert.match(sent.url, /models\/gemini-3\.5-flash-lite:generateContent$/);
   assert.equal(sent.opts.headers['x-goog-api-key'], 'k');
   const parts = sent.body.contents[0].parts;
@@ -44,19 +44,19 @@ test('ignores thought parts; errors are clear', async (t) => {
 
 import { buildPrompt, systemFor } from '../server/gemini.js';
 
-test('question, scan and actionable prompts', async (t) => {
-  assert.match(buildPrompt({ kind: 'question', question: 'Is she looking at me?', draft: 'd', people: [] }), /The user asked out loud: "Is she looking at me\?"/);
-  assert.match(buildPrompt({ kind: 'scan', people: [] }), /reply with exactly: NONE/);
-  assert.doesNotMatch(buildPrompt({ kind: 'scan', people: [] }), /Draft:/);
-  assert.match(systemFor({ actionable: true }), /Lead with anything the user should respond to/);
-  assert.doesNotMatch(systemFor({ actionable: false }), /Lead with/);
-  // scan requests don't need a draft; system instructions follow the flag
+test('questions and summaries use a photo-grounded scene framework', async (t) => {
+  assert.match(buildPrompt({ kind: 'question', question: 'Is she smiling?', draft: 'd', people: [] }), /The user asked out loud: "Is she smiling\?"/);
+  assert.match(buildPrompt({ kind: 'summary', draft: 'd', people: [] }), /important objects or clear interactions, and the apparent overall atmosphere/);
+  assert.match(systemFor(), /The photo is your primary evidence/);
+  assert.match(systemFor(), /Important objects/);
+  assert.match(systemFor(), /Overall atmosphere/);
+  assert.match(systemFor(), /relationships, intentions, or health conditions/);
+  assert.match(buildPrompt({ kind: 'question', question: 'What is happening?', draft: 'd', people: [] }), /Fallible on-device hints \(verify against the photo; this list may be incomplete\)/);
   let sent;
-  globalThis.fetch = async (_u, opts) => { sent = JSON.parse(opts.body); return reply(200, { candidates: [{ content: { parts: [{ text: 'NONE' }] } }] }); };
+  globalThis.fetch = async (_u, opts) => { sent = JSON.parse(opts.body); return reply(200, { candidates: [{ content: { parts: [{ text: 'Person A looks happy.' }] } }] }); };
   t.after(() => (globalThis.fetch = realFetch));
-  assert.equal((await describeWithGemini({ kind: 'scan', image: 'B', actionable: true, people: [] }, { apiKey: 'k' })).text, 'NONE');
-  assert.match(sent.systemInstruction.parts[0].text, /Lead with/);
-  assert.equal(sent.generationConfig.temperature, 0.1);
+  assert.equal((await describeWithGemini({ kind: 'summary', image: 'B', draft: 'd', people: [] }, { apiKey: 'k' })).text, 'Person A looks happy.');
+  assert.match(sent.systemInstruction.parts[0].text, /The photo is your primary evidence/);
 });
 
 test('spoken (audio) questions: audio attached, reply split into heard + answer', async (t) => {

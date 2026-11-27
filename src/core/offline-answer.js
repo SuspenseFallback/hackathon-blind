@@ -28,20 +28,8 @@ export function answerOffline(question, visible) {
   const about = (fn) => targets.map((t) => `${name(t, visible)} ${fn(t)}.`).join(' ');
   const c = (t) => t.state.cues || {};
 
-  if (/\b(look|looking|eye contact|watching|staring)\b/.test(q)) {
-    return about((t) => (c(t).lookingAtYou ? 'seems to be looking at you' : c(t).lookingAway ? 'is looking away' : "isn't looking straight at you"));
-  }
-  if (/\b(talk|talking|speak|speaking|saying)\b/.test(q)) {
-    return about((t) => (c(t).talkingToYou ? 'seems to be talking to you' : c(t).talkingToOther ? 'seems to be talking to someone else' : "doesn't seem to be talking"));
-  }
   if (/\bthumbs?\b/.test(q)) {
     return about((t) => (c(t).thumbsUp ? 'is giving a thumbs-up' : c(t).thumbsDown ? 'is giving a thumbs-down' : "isn't showing a clear thumbs-up or thumbs-down"));
-  }
-  if (/\b(sit|sitting|stand|standing)\b/.test(q)) {
-    return about((t) => (c(t).sittingDown ? 'is sitting down' : c(t).standingUp ? 'is standing up' : "hasn't just changed between sitting and standing"));
-  }
-  if (/\b(wave|waving|hand|handshake|shake)\b/.test(q)) {
-    return about((t) => (c(t).handOut ? 'is holding out a hand' : c(t).waving ? 'is waving' : c(t).handRaised ? 'has a hand raised' : "isn't waving or holding out a hand"));
   }
   if (/\b(how many|who('s| is)|anyone|anybody|people)\b/.test(q) && targets === visible) {
     return summarize(visible);

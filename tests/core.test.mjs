@@ -41,30 +41,30 @@ test('stabilize waits 1.2s before switching, flicker resets the timer', () => {
   assert.equal(stabilize(s, { key: 'happy' }, 2300).key, 'happy');
 });
 
-test('announcer: intro, emotion change, cooldown, leaving; grammar', () => {
+test('announcer: intro, emotion change, thumb cue, cooldown, leaving', () => {
   const ann = createAnnouncer();
-  const t = { id: 1, box: box(0.05), state: { emotion: { key: 'neutral', phrase: 'calm' }, cues: { lookingAtYou: true } } };
+  const t = { id: 1, box: box(0.05), state: { emotion: { key: 'neutral', phrase: 'calm' }, cues: {} } };
   assert.equal(ann.tick([t], [{ type: 'appeared', track: t }], 0), null, 'waits for identity');
   let s = ann.tick([t], [], 1600); // no identity after 1.5s -> intro anyway
-  assert.equal(s, 'Someone is on your left, nearby. They look calm and are looking at you.');
+  assert.equal(s, 'Someone is on your left, nearby. They look calm.');
   t.state.emotion = { key: 'happy', phrase: 'happy' };
   assert.equal(ann.tick([t], [], 2600), null, 'global cooldown');
   assert.equal(ann.tick([t], [], 5700), 'The person on your left now looks happy.');
   assert.equal(ann.tick([t], [], 9000), null, 'nothing changed');
-  t.state.cues = { waving: true, lookingAtYou: true };
-  // Waving is urgent: skips the per-person cooldown (global 2.5s cooldown already passed).
-  assert.equal(ann.tick([t], [], 9100), 'The person on your left is waving at you.');
-  assert.equal(ann.tick([t], [], 10000), null, 'already announced');
+  t.state.cues = { thumbsUp: true };
+  assert.equal(ann.tick([t], [], 9100), null, 'person cooldown');
+  assert.equal(ann.tick([t], [], 10000), 'The person on your left is giving a thumbs-up.');
+  assert.equal(ann.tick([t], [], 10900), null, 'already announced');
   assert.equal(ann.tick([], [{ type: 'left', track: t }], 20000), 'The person on your left has gone.');
 });
 
 test('summary and names for several people', () => {
   const mk = (x, phrase, cues = {}) => ({ box: box(x), state: { emotion: { key: phrase, phrase }, cues } });
-  const a = mk(0.05, 'happy'), b = mk(0.42, 'calm', { armsCrossed: true }), c = mk(0.8, 'a little down');
+  const a = mk(0.05, 'happy'), b = mk(0.42, 'calm', { thumbsDown: true }), c = mk(0.8, 'a little down');
   assert.equal(personName(b, [a, b, c]), 'the person in the middle');
   assert.equal(
     summarize([c, a, b]),
-    '3 people. The person on your far left looks happy. The person in the middle looks calm and has their arms crossed. The person on your far right looks a little down.'
+    '3 people. The person on your far left looks happy. The person in the middle looks calm and is giving a thumbs-down. The person on your far right looks a little down.'
   );
   assert.equal(summarize([]), "I don't see anyone right now.");
 });
@@ -117,109 +117,42 @@ test('announcer with letters', () => {
   assert.equal(ann.tick([b], [{ type: 'left', track: a }], 9000), 'Person A has gone.');
 });
 
-// --- voice questions + actionable cues ---------------------------------------
+// --- voice questions + supported gesture cues --------------------------------
 import { answerOffline } from '../src/core/offline-answer.js';
-import { matchHands, updateCues, isTalking } from '../src/core/cues.js';
+import { matchHands, updateCues } from '../src/core/cues.js';
 
 const person = (x, letter, extra = {}) => ({ box: box(x), state: { person: { letter }, emotion: { key: 'happy', phrase: 'happy' }, cues: {}, ...extra } });
 
 test('offline answers to spoken questions', () => {
-  const a = person(0.05, 'A', { cues: { lookingAtYou: true } });
-  const b = person(0.75, 'B', { emotion: { key: 'sad', phrase: 'a little down' }, cues: { lookingAway: true, talkingToOther: true } });
+  const a = person(0.05, 'A');
+  const b = person(0.75, 'B', { emotion: { key: 'sad', phrase: 'a little down' } });
   const all = [a, b];
-  assert.equal(answerOffline('Is she looking at me?', [a]), 'Person A, on your left, seems to be looking at you.');
-  assert.equal(answerOffline('is the person on the right looking at me', all), 'Person B, on your right, is looking away.');
-  assert.equal(answerOffline('Is person B talking to me?', all), 'Person B, on your right, seems to be talking to someone else.');
+  assert.doesNotMatch(answerOffline('Is she looking at me?', [a]), /looking at you|looking away/);
+  assert.doesNotMatch(answerOffline('Is person B talking to me?', all), /talking to you|talking to someone else/);
   assert.equal(answerOffline('how does person b feel', all), 'Person B, on your right, looks a little down.');
   assert.match(answerOffline('who is here?', all), /^2 people\./);
-  a.state.cues = { thumbsUp: true, standingUp: true };
+  a.state.cues = { thumbsUp: true };
   assert.equal(answerOffline('Is person A giving a thumbs up?', all), 'Person A, on your left, is giving a thumbs-up.');
-  assert.equal(answerOffline('Did person A stand up?', all), 'Person A, on your left, is standing up.');
   assert.equal(answerOffline('anything', []), "I don't see anyone right now.");
   assert.equal(answerOffline('is person C happy', all), "I can't see anyone there right now.");
 });
 
-test('talking detection: repeated jaw movement yes, still or single yawn no', () => {
-  const series = (vals) => vals.map((v, i) => ({ t: i * 66, v }));
-  assert.ok(isTalking(series([0.05, 0.3, 0.08, 0.35, 0.1, 0.28, 0.06, 0.32, 0.1])));
-  assert.ok(!isTalking(series([0.05, 0.05, 0.06, 0.05, 0.05, 0.06, 0.05, 0.05, 0.05])));
-  assert.ok(!isTalking(series([0.05, 0.2, 0.4, 0.6, 0.6, 0.6, 0.4, 0.2, 0.05]))); // one yawn
-});
-
-test('hand held out toward the camera is detected (actionable only)', () => {
-  const P = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, z: 0, visibility: 0.1 }));
-  const set = (i, x, y, z, v = 0.99) => (P[i] = { x, y, z, visibility: v });
-  set(0, 0.5, 0.2, -0.3); set(11, 0.6, 0.35, 0); set(12, 0.4, 0.35, 0);
-  set(23, 0.57, 0.65, 0, 0.9); set(24, 0.43, 0.65, 0, 0.9);
-  set(15, 0.55, 0.5, -0.25); // left wrist: chest height, much closer than shoulders
-  const face = Array.from({ length: 478 }, () => ({ x: 0.5, y: 0.2 }));
-  face[234] = { x: 0.45, y: 0.2 }; face[454] = { x: 0.55, y: 0.2 }; face[1] = { x: 0.5, y: 0.2 };
-  const fbox = { x: 0.45, y: 0.12, w: 0.1, h: 0.14 };
-  const s1 = {}, s2 = {};
-  let on, off;
-  for (let t = 0; t <= 700; t += 66) {
-    on = updateCues(s1, { box: fbox, faceLandmarks: face, pose: P }, t, { actionable: true });
-    off = updateCues(s2, { box: fbox, faceLandmarks: face, pose: P }, t, { actionable: false });
-  }
-  assert.equal(on.handOut, true);
-  assert.equal(off.handOut, undefined);
-});
-
-test('sitting and standing transitions are detected after the posture settles', () => {
-  const pose = (sitting) => {
-    const p = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, z: 0, visibility: 0.1 }));
-    const set = (i, x, y, v = 0.99) => (p[i] = { x, y, z: 0, visibility: v });
-    set(0, 0.5, 0.2); set(11, 0.6, 0.35); set(12, 0.4, 0.35);
-    if (sitting) {
-      set(23, 0.45, 0.5); set(25, 0.5, 0.62); set(27, 0.7, 0.62);
-      set(24, 0.55, 0.5); set(26, 0.6, 0.62); set(28, 0.8, 0.62);
-    } else {
-      set(23, 0.45, 0.45); set(25, 0.45, 0.62); set(27, 0.45, 0.82);
-      set(24, 0.55, 0.45); set(26, 0.55, 0.62); set(28, 0.55, 0.82);
-    }
-    return p;
-  };
-  const face = Array.from({ length: 478 }, () => ({ x: 0.5, y: 0.2 }));
-  face[234] = { x: 0.45, y: 0.2 }; face[454] = { x: 0.55, y: 0.2 };
-  const box = { x: 0.45, y: 0.12, w: 0.1, h: 0.14 };
-  const state = {};
-  const update = (p, t) => updateCues(state, { box, faceLandmarks: face, pose: p }, t);
-
-  let cues;
-  for (let t = 0; t <= 700; t += 100) cues = update(pose(true), t);
-  assert.notEqual(cues.sittingDown, true, 'initial posture establishes a baseline');
-
-  for (let t = 800; t <= 2000; t += 100) cues = update(pose(false), t);
-  assert.equal(cues.standingUp, true);
-
-  for (let t = 2100; t <= 3300; t += 100) cues = update(pose(true), t);
-  assert.equal(cues.sittingDown, true);
-});
-
-test('thumbs up and down require a curled fist and match the person by wrist', () => {
+test('built-in thumb gesture categories are matched to the person and confidence-gated', () => {
   const pose = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, z: 0, visibility: 0.1 }));
   pose[0] = { x: 0.5, y: 0.2, z: 0, visibility: 0.99 };
   pose[11] = { x: 0.6, y: 0.35, z: 0, visibility: 0.99 };
   pose[12] = { x: 0.4, y: 0.35, z: 0, visibility: 0.99 };
   pose[15] = { x: 0.5, y: 0.65, z: 0, visibility: 0.99 };
   pose[16] = { x: 0.62, y: 0.65, z: 0, visibility: 0.99 };
-  const hand = (direction) => {
-    const h = Array.from({ length: 21 }, () => ({ x: 0.5, y: 0.6, z: 0 }));
-    h[0] = { x: 0.5, y: 0.65, z: 0 };
-    h[2] = { x: 0.57, y: 0.57, z: 0 };
-    h[4] = { x: 0.57, y: direction === 'up' ? 0.38 : 0.78, z: 0 };
-    h[9] = { x: 0.5, y: 0.48, z: 0 };
-    h[6] = { x: 0.56, y: 0.58, z: 0 }; h[8] = { x: 0.51, y: 0.62, z: 0 };
-    h[10] = { x: 0.5, y: 0.55, z: 0 }; h[12] = { x: 0.49, y: 0.62, z: 0 };
-    h[14] = { x: 0.44, y: 0.58, z: 0 }; h[16] = { x: 0.49, y: 0.63, z: 0 };
-    h[18] = { x: 0.4, y: 0.6, z: 0 }; h[20] = { x: 0.47, y: 0.64, z: 0 };
-    return h;
-  };
+  const hand = (categoryName, score = 0.9) => ({
+    landmarks: Array.from({ length: 21 }, () => ({ x: 0.5, y: 0.65, z: 0 })),
+    gestures: [{ categoryName, score }],
+  });
   const face = Array.from({ length: 478 }, () => ({ x: 0.5, y: 0.2 }));
   face[234] = { x: 0.45, y: 0.2 }; face[454] = { x: 0.55, y: 0.2 };
   const box = { x: 0.45, y: 0.12, w: 0.1, h: 0.14 };
 
-  const up = hand('up');
+  const up = hand('Thumb_Up');
   assert.deepEqual(matchHands(pose, [up], [pose]), [up]);
   const state = {};
   let cues;
@@ -230,34 +163,37 @@ test('thumbs up and down require a curled fist and match the person by wrist', (
   assert.notEqual(cues.thumbsDown, true);
 
   const downState = {};
-  const down = hand('down');
+  const down = hand('Thumb_Down');
   for (let t = 0; t <= 700; t += 100) {
     cues = updateCues(downState, { box, faceLandmarks: face, pose, hands: [down] }, t);
   }
   assert.equal(cues.thumbsDown, true);
   assert.notEqual(cues.thumbsUp, true);
+
+  const uncertain = hand('Thumb_Up', 0.59);
+  const uncertainState = {};
+  for (let t = 0; t <= 700; t += 100) {
+    cues = updateCues(uncertainState, { box, faceLandmarks: face, pose, hands: [uncertain] }, t);
+  }
+  assert.notEqual(cues.thumbsUp, true);
 });
 
-test('announcer: actionable cues are urgent and phrased; off = ignored', () => {
-  const mk = () => ({ id: 1, box: box(0.05), state: { person: { letter: 'A' }, emotion: { key: 'happy', phrase: 'happy' }, cues: {} } });
-  const on = createAnnouncer({ actionable: true }), off = createAnnouncer({ actionable: false });
-  const t1 = mk(), t2 = mk();
-  on.tick([t1], [{ type: 'appeared', track: t1 }], 0);
-  off.tick([t2], [{ type: 'appeared', track: t2 }], 0);
-  t1.state.cues = { talkingToYou: true };
-  t2.state.cues = { talkingToYou: true };
-  assert.equal(on.tick([t1], [], 2600), 'Person A, on your left, seems to be talking to you.');
-  assert.equal(off.tick([t2], [], 2600), null);
-  t1.state.cues = { handOut: true };
-  assert.equal(on.tick([t1], [], 5200), 'Person A, on your left, is holding out a hand, maybe for a handshake.');
+test('announcer ignores removed body cues and reports thumbs gestures', () => {
+  const ann = createAnnouncer();
+  const t = { id: 1, box: box(0.05), state: { person: { letter: 'A' }, emotion: { key: 'happy', phrase: 'happy' }, cues: {} } };
+  ann.tick([t], [{ type: 'appeared', track: t }], 0);
+  t.state.cues = { handOut: true, waving: true, armsCrossed: true, sittingDown: true };
+  assert.equal(ann.tick([t], [], 5000), null);
+  t.state.cues = { thumbsUp: true };
+  assert.equal(ann.tick([t], [], 8000), 'Person A, on your left, is giving a thumbs-up.');
 });
 
-test('announcer phrases new posture and thumb cues', () => {
+test('announcer phrases thumb cues', () => {
   const ann = createAnnouncer();
   const t = { id: 1, box: box(0.05), state: { person: { letter: 'A' }, emotion: { key: 'neutral', phrase: 'calm' }, cues: {} } };
   ann.tick([t], [{ type: 'appeared', track: t }], 0);
-  t.state.cues = { thumbsUp: true, standingUp: true };
-  assert.equal(ann.tick([t], [], 5000), 'Person A, on your left, is giving a thumbs-up and is standing up.');
+  t.state.cues = { thumbsUp: true };
+  assert.equal(ann.tick([t], [], 5000), 'Person A, on your left, is giving a thumbs-up.');
 });
 
 // --- phrasing ---------------------------------------------------------
@@ -276,29 +212,28 @@ test('varied wording never repeats twice in a row', () => {
 test('varied announcements stay grammatical', () => {
   const seen = new Set();
   for (let i = 0; i < 40; i++) {
-    const ann = createAnnouncer({ actionable: true, varied: true });
+    const ann = createAnnouncer({ varied: true });
     const t = { id: 1, box: box(0.05), state: { person: { letter: 'A' }, emotion: { key: 'neutral', phrase: 'calm' }, cues: {} } };
     seen.add(ann.tick([t], [{ type: 'appeared', track: t }], 0));
     t.state.emotion = { key: 'happy', phrase: 'happy' };
     seen.add(ann.tick([t], [], 5000));
-    t.state.cues = { waving: true, lookingAtYou: true };
-    seen.add(ann.tick([t], [], 8000));
+    t.state.cues = { thumbsUp: true };
+    seen.add(ann.tick([t], [], 9000));
   }
   const all = [...seen];
   for (const s of all) assert.match(s, /^[A-Z].*\.$/, s); // capitalised, ends with a full stop
   assert.ok(all.some((s) => s.startsWith("There's someone new")));
   assert.ok(all.some((s) => s.includes('is smiling now')));
-  assert.ok(all.some((s) => s.startsWith('Heads up, Person A')));
+  assert.ok(all.some((s) => s.includes('is giving a thumbs-up')));
   assert.ok(all.length >= 6, `only ${all.length} distinct sentences`);
-  // no-letter subject after "Heads up" is lower-cased
-  const ann = createAnnouncer({ actionable: true, varied: true });
+  const ann = createAnnouncer({ varied: true });
   const u = { id: 2, box: box(0.05), state: { emotion: { key: 'neutral', phrase: 'calm' }, cues: {} } };
   ann.tick([u], [{ type: 'appeared', track: u }], 0);
   ann.tick([u], [], 1600);
-  u.state.cues = { waving: true };
+  u.state.cues = { thumbsDown: true };
   for (let k = 0; k < 20; k++) {
-    const s = ann.tick([u], [], 5000 + k * 3000);
-    if (s) assert.doesNotMatch(s, /Heads up, The/);
-    u.state.cues = k % 2 ? { waving: true } : {};
+    const s = ann.tick([u], [], 6000 + k * 4000);
+    if (s) assert.match(s, /thumbs-down/);
+    u.state.cues = k % 2 ? { thumbsDown: true } : {};
   }
 });

@@ -9,4 +9,4 @@ public/dev
 .claude/
 .vercel
 .env*
-!.env.example
+.env.example

@@ -10,16 +10,10 @@
 // * FEATURE SWITCHES: flip to true/false to turn features on or off.
 // ---------------------------------------------------------------------------
 export const FEATURES = {
-  // * VOICE QUESTIONS: hold the screen (or press Q) and ask out loud, e.g. "Is she looking at me?".
+  // * VOICE QUESTIONS: hold the screen (or press Q) and ask about expressions or thumbs-up/down.
   // * Online: Gemini answers from the camera frame. Offline: a simpler on-device answer.
   // * ON: hold = ask, double tap = pause. OFF: hold = pause (no double tap).
   voiceQuestions: true,
-
-  // * ACTIONABLE SOCIAL CUES: tells the user things they can respond to.
-  //  * - on-device: "talking to you", "talking to someone else", "holding out a hand"
-  //  * - Gemini prompt leads with actions (handshake, handing you something, waiting for you)
-  //  * - online scan every ACTIONABLE_SCAN_MS (Gemini stays silent if there's nothing; ~1 call per scan)
-  actionableCues: true,
 };
 
 // * Spoken wording. The voice itself is the phone's default (set in system settings).
@@ -85,27 +79,13 @@ export const ANNOUNCE_COOLDOWN_MS = 2500; // minimum gap between any two automat
 export const PERSON_COOLDOWN_MS = 4000; // minimum gap between announcements about the same person (urgent cues skip this)
 export const INTRO_WAIT_MS = 1500; // wait up to this long for a new person's expression before introducing them anyway
 
-export const BASE_TRIGGER_CUES = ['waving', 'armsCrossed', 'handOnFace', 'comingCloser', 'standingUp', 'sittingDown', 'thumbsUp', 'thumbsDown']; // body-language changes that get announced
-export const ACTIONABLE_TRIGGER_CUES = ['handOut', 'talkingToYou', 'talkingToOther']; // extra cues announced when actionableCues is on
-export const URGENT_CUES = ['waving', 'handOut', 'talkingToYou']; // announced right away, skipping the per-person cooldown
+export const GESTURE_CUES = ['thumbsUp', 'thumbsDown'];
 
 export const ORDINALS = ['first', 'second', 'third', 'fourth']; // "the second person from the left"
 export const NUMBER_WORDS = ['no', 'one', 'two', 'three', 'four', 'five', 'six']; // "I can see two people"
 
 // Short labels for each cue: shown on screen and sent to Gemini.
 export const CUE_LABELS = {
-  waving: 'waving',
-  handRaised: 'hand raised',
-  armsCrossed: 'arms crossed',
-  handOnFace: 'hand on face',
-  comingCloser: 'approaching',
-  lookingAtYou: 'looking at you',
-  lookingAway: 'looking away',
-  handOut: 'hand held out',
-  talkingToYou: 'talking to you',
-  talkingToOther: 'talking to someone else',
-  standingUp: 'standing up',
-  sittingDown: 'sitting down',
   thumbsUp: 'thumbs up',
   thumbsDown: 'thumbs down',
 };
@@ -141,9 +121,6 @@ export const RECORD_SAMPLE_RATE = 16000; // recorded audio quality in Hz (plenty
 export const INTRO_TIMEOUT_MS = 2500; // introducing a new person
 export const SUMMARY_TIMEOUT_MS = 4000; // tap to describe (the user asked, so a longer wait is OK)
 export const QUESTION_TIMEOUT_MS = 5000; // voice question (recorded audio questions get +2s)
-export const SCAN_TIMEOUT_MS = 4000; // background actionable scan
-export const ACTIONABLE_SCAN_MS = 8000; // how often the background scan runs while people are in view
-
 export const FRAME_MAX_SIZE = 512; // longest side, in pixels, of the camera image sent to Gemini (small = fast upload)
 export const FRAME_JPEG_QUALITY = 0.7; // JPEG quality of that image (0..1)
 export const HEALTH_TIMEOUT_MS = 3000; // how long to wait when checking whether online mode is available
@@ -156,7 +133,6 @@ export const FAILURES_BEFORE_OFFLINE = 2; // switch to offline after this many G
 export const GEMINI_DEFAULT_MODEL = 'gemini-3.5-flash-lite'; // used unless GEMINI_MODEL is set in .env / Vercel
 export const GEMINI_TIMEOUT_MS = 8000; // the server gives up on Gemini after this long
 export const GEMINI_TEMPERATURE = 0.4; // creativity of descriptions (0 = always the same wording)
-export const GEMINI_SCAN_TEMPERATURE = 0.1; // background scans: very literal, to avoid false alarms
 export const GEMINI_MAX_TOKENS = 120; // longest reply (keeps answers short and fast)
 export const GEMINI_MAX_TOKENS_AUDIO = 160; // longest reply to a recorded question (includes what it heard)
 export const RATE_LIMIT_PER_MINUTE = 30; // max Gemini requests per person (IP address) per minute
@@ -186,15 +162,9 @@ export const EMOTION_COLORS = {
 // ! FIXED REFERENCE VALUES: set by the models. Don't change these.
 // ---------------------------------------------------------------------------
 // MediaPipe body (pose) landmark numbers.
-export const POSE_LANDMARKS = { NOSE: 0, L_EAR: 7, R_EAR: 8, L_SH: 11, R_SH: 12, L_EL: 13, R_EL: 14, L_WR: 15, R_WR: 16, L_HIP: 23, R_HIP: 24, L_KNEE: 25, R_KNEE: 26, L_ANKLE: 27, R_ANKLE: 28 };
-// MediaPipe hand landmark numbers.
-export const HAND_LANDMARKS = {
-  WRIST: 0, THUMB_MCP: 2, THUMB_TIP: 4,
-  INDEX_PIP: 6, INDEX_TIP: 8, MIDDLE_MCP: 9, MIDDLE_PIP: 10, MIDDLE_TIP: 12,
-  RING_PIP: 14, RING_TIP: 16, PINKY_PIP: 18, PINKY_TIP: 20,
-};
-// MediaPipe face mesh landmark numbers (nose tip and the two sides of the face).
-export const FACE_LANDMARKS = { NOSE_TIP: 1, FACE_R_EDGE: 234, FACE_L_EDGE: 454 };
+export const POSE_LANDMARKS = { NOSE: 0, L_EAR: 7, R_EAR: 8, L_SH: 11, R_SH: 12, L_WR: 15, R_WR: 16 };
+// MediaPipe hand landmark number used to match a recognized gesture to a pose.
+export const HAND_LANDMARKS = { WRIST: 0 };
 
 // HSEmotion emotion model: its output order and the image format it expects.
 export const EMOTION_LABELS = ['anger', 'contempt', 'disgust', 'fear', 'happiness', 'neutral', 'sadness', 'surprise'];

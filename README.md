@@ -1,6 +1,6 @@
 # Vibe Check
 
-Describes the emotions and body language of nearby people out loud, for blind and low-vision users.
+Describes nearby people's facial expressions and clear thumbs-up/down gestures out loud, for blind and low-vision users.
 
 ## Setup
 ```
@@ -33,11 +33,12 @@ Chrome will warn about the certificate: tap **Advanced → Proceed**. That's exp
 
 ## Pipeline (offline, all on-device)
 1. **MediaPipe Face Landmarker** (15 fps): up to 4 faces, 478 landmarks + 52 blendshapes. Its detector is short-range, so:
-2. **MediaPipe Pose Landmarker lite** (~7 fps) finds bodies at a distance; for each body without a face we crop the head and run the face model on the zoomed crop (`detectPeople` in `platform/vision.js`). Pose also gives body cues – waving, hand raised, arms crossed, hand on face
-3. **HSEmotion `enet_b0_8_best_afew`** (ONNX Runtime Web, ~5 fps per face): 8 emotions
-4. `core/emotion-fusion.js` blends classifier + blendshapes, smooths, holds 0.6s before switching
-5. `core/tracker.js` keeps identities; `core/announcer.js` speaks only on changes (2.5s cooldown)
-6. Tap the live screen → spoken summary of everyone in view
+2. **MediaPipe Pose Landmarker lite** (~7 fps) finds bodies at a distance; for each body without a face we crop the head and run the face model on the zoomed crop (`detectPeople` in `platform/vision.js`). Pose landmarks also associate hands with people.
+3. **MediaPipe Gesture Recognizer** (~7 fps) recognizes thumbs-up/down from visible hands.
+4. **HSEmotion `enet_b0_8_best_afew`** (ONNX Runtime Web, ~5 fps per face): 8 emotions
+5. `core/emotion-fusion.js` blends classifier + blendshapes and stabilizes expression labels.
+6. `core/tracker.js` keeps identities; `core/announcer.js` speaks only on changes (2.5s cooldown)
+7. Tap the live screen → spoken summary of everyone in view
 
 ## Online mode (Gemini)
 1. Get a key at https://aistudio.google.com/apikey
@@ -47,17 +48,25 @@ Chrome will warn about the certificate: tap **Advanced → Proceed**. That's exp
 The key stays on the server: the phone calls `/api/describe` (Vite middleware in dev,
 `api/describe.js` on Vercel), which calls Gemini. Gemini is used for **new people** and
 **tap-to-describe**; it gets the frame with Person A/B boxes drawn on it plus the on-device
-sentence as a draft. If it takes longer than 2.5s (4s for a tap) or fails, the on-device
-sentence is spoken instead. Quick changes (expressions, gestures) are always on-device.
+sentence as a draft. It is scoped to facial expressions and thumbs-up/down gestures. If it
+takes longer than 2.5s (4s for a tap) or fails, the on-device sentence is spoken instead.
+Quick changes (expressions and thumbs gestures) are always on-device.
 Captions spoken from Gemini show a ☁ badge.
+
+## Cartesia text-to-speech (optional)
+1. Add `CARTESIA_API_KEY` and `CARTESIA_VOICE_ID` to `.env`. Get an API key from Cartesia and choose a voice in the [Cartesia voice library](https://play.cartesia.ai/voices).
+2. Restart `npm run dev`. The Cartesia switch appears in the live-screen status bar when the server has both settings.
+3. On Vercel, add the same settings as environment variables and redeploy.
+
+The key stays on the server; the browser requests generated audio through `/api/tts`.
+The switch is off by default and remembers its setting. If synthesis fails, the app
+switches back to the device voice. Leave the settings blank to keep using the phone's
+built-in voice.
 
 ## Feature switches
 `src/constants.js` holds every setting (feature switches, timings, limits), each with a short explanation. Feature switches:
-- `voiceQuestions`: hold the screen (or press Q) and ask out loud ("Is she looking at me?").
+- `voiceQuestions`: hold the screen (or press Q) and ask about expressions or thumbs-up/down.
   Gemini answers from the frame; offline, an on-device answer (`core/offline-answer.js`).
-- `actionableCues`: things the user can respond to. On-device: talking to you / to someone else,
-  hand held out. Gemini prompt leads with actions. Online scan every `ACTIONABLE_SCAN_MS`
-  (Gemini replies NONE when there's nothing; ~1 call per scan while people are in view).
 
 
 ## Controls
