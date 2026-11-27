@@ -119,7 +119,7 @@ test('announcer with letters', () => {
 
 // --- voice questions + actionable cues ---------------------------------------
 import { answerOffline } from '../src/core/offline-answer.js';
-import { updateCues, isTalking } from '../src/core/cues.js';
+import { matchHands, updateCues, isTalking } from '../src/core/cues.js';
 
 const person = (x, letter, extra = {}) => ({ box: box(x), state: { person: { letter }, emotion: { key: 'happy', phrase: 'happy' }, cues: {}, ...extra } });
 
@@ -132,6 +132,9 @@ test('offline answers to spoken questions', () => {
   assert.equal(answerOffline('Is person B talking to me?', all), 'Person B, on your right, seems to be talking to someone else.');
   assert.equal(answerOffline('how does person b feel', all), 'Person B, on your right, looks a little down.');
   assert.match(answerOffline('who is here?', all), /^2 people\./);
+  a.state.cues = { thumbsUp: true, standingUp: true };
+  assert.equal(answerOffline('Is person A giving a thumbs up?', all), 'Person A, on your left, is giving a thumbs-up.');
+  assert.equal(answerOffline('Did person A stand up?', all), 'Person A, on your left, is standing up.');
   assert.equal(answerOffline('anything', []), "I don't see anyone right now.");
   assert.equal(answerOffline('is person C happy', all), "I can't see anyone there right now.");
 });
@@ -162,6 +165,79 @@ test('hand held out toward the camera is detected (actionable only)', () => {
   assert.equal(off.handOut, undefined);
 });
 
+test('sitting and standing transitions are detected after the posture settles', () => {
+  const pose = (sitting) => {
+    const p = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, z: 0, visibility: 0.1 }));
+    const set = (i, x, y, v = 0.99) => (p[i] = { x, y, z: 0, visibility: v });
+    set(0, 0.5, 0.2); set(11, 0.6, 0.35); set(12, 0.4, 0.35);
+    if (sitting) {
+      set(23, 0.45, 0.5); set(25, 0.5, 0.62); set(27, 0.7, 0.62);
+      set(24, 0.55, 0.5); set(26, 0.6, 0.62); set(28, 0.8, 0.62);
+    } else {
+      set(23, 0.45, 0.45); set(25, 0.45, 0.62); set(27, 0.45, 0.82);
+      set(24, 0.55, 0.45); set(26, 0.55, 0.62); set(28, 0.55, 0.82);
+    }
+    return p;
+  };
+  const face = Array.from({ length: 478 }, () => ({ x: 0.5, y: 0.2 }));
+  face[234] = { x: 0.45, y: 0.2 }; face[454] = { x: 0.55, y: 0.2 };
+  const box = { x: 0.45, y: 0.12, w: 0.1, h: 0.14 };
+  const state = {};
+  const update = (p, t) => updateCues(state, { box, faceLandmarks: face, pose: p }, t);
+
+  let cues;
+  for (let t = 0; t <= 700; t += 100) cues = update(pose(true), t);
+  assert.notEqual(cues.sittingDown, true, 'initial posture establishes a baseline');
+
+  for (let t = 800; t <= 2000; t += 100) cues = update(pose(false), t);
+  assert.equal(cues.standingUp, true);
+
+  for (let t = 2100; t <= 3300; t += 100) cues = update(pose(true), t);
+  assert.equal(cues.sittingDown, true);
+});
+
+test('thumbs up and down require a curled fist and match the person by wrist', () => {
+  const pose = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, z: 0, visibility: 0.1 }));
+  pose[0] = { x: 0.5, y: 0.2, z: 0, visibility: 0.99 };
+  pose[11] = { x: 0.6, y: 0.35, z: 0, visibility: 0.99 };
+  pose[12] = { x: 0.4, y: 0.35, z: 0, visibility: 0.99 };
+  pose[15] = { x: 0.5, y: 0.65, z: 0, visibility: 0.99 };
+  pose[16] = { x: 0.62, y: 0.65, z: 0, visibility: 0.99 };
+  const hand = (direction) => {
+    const h = Array.from({ length: 21 }, () => ({ x: 0.5, y: 0.6, z: 0 }));
+    h[0] = { x: 0.5, y: 0.65, z: 0 };
+    h[2] = { x: 0.57, y: 0.57, z: 0 };
+    h[4] = { x: 0.57, y: direction === 'up' ? 0.38 : 0.78, z: 0 };
+    h[9] = { x: 0.5, y: 0.48, z: 0 };
+    h[6] = { x: 0.56, y: 0.58, z: 0 }; h[8] = { x: 0.51, y: 0.62, z: 0 };
+    h[10] = { x: 0.5, y: 0.55, z: 0 }; h[12] = { x: 0.49, y: 0.62, z: 0 };
+    h[14] = { x: 0.44, y: 0.58, z: 0 }; h[16] = { x: 0.49, y: 0.63, z: 0 };
+    h[18] = { x: 0.4, y: 0.6, z: 0 }; h[20] = { x: 0.47, y: 0.64, z: 0 };
+    return h;
+  };
+  const face = Array.from({ length: 478 }, () => ({ x: 0.5, y: 0.2 }));
+  face[234] = { x: 0.45, y: 0.2 }; face[454] = { x: 0.55, y: 0.2 };
+  const box = { x: 0.45, y: 0.12, w: 0.1, h: 0.14 };
+
+  const up = hand('up');
+  assert.deepEqual(matchHands(pose, [up], [pose]), [up]);
+  const state = {};
+  let cues;
+  for (let t = 0; t <= 700; t += 100) {
+    cues = updateCues(state, { box, faceLandmarks: face, pose, hands: [up] }, t);
+  }
+  assert.equal(cues.thumbsUp, true);
+  assert.notEqual(cues.thumbsDown, true);
+
+  const downState = {};
+  const down = hand('down');
+  for (let t = 0; t <= 700; t += 100) {
+    cues = updateCues(downState, { box, faceLandmarks: face, pose, hands: [down] }, t);
+  }
+  assert.equal(cues.thumbsDown, true);
+  assert.notEqual(cues.thumbsUp, true);
+});
+
 test('announcer: actionable cues are urgent and phrased; off = ignored', () => {
   const mk = () => ({ id: 1, box: box(0.05), state: { person: { letter: 'A' }, emotion: { key: 'happy', phrase: 'happy' }, cues: {} } });
   const on = createAnnouncer({ actionable: true }), off = createAnnouncer({ actionable: false });
@@ -174,6 +250,14 @@ test('announcer: actionable cues are urgent and phrased; off = ignored', () => {
   assert.equal(off.tick([t2], [], 2600), null);
   t1.state.cues = { handOut: true };
   assert.equal(on.tick([t1], [], 5200), 'Person A, on your left, is holding out a hand, maybe for a handshake.');
+});
+
+test('announcer phrases new posture and thumb cues', () => {
+  const ann = createAnnouncer();
+  const t = { id: 1, box: box(0.05), state: { person: { letter: 'A' }, emotion: { key: 'neutral', phrase: 'calm' }, cues: {} } };
+  ann.tick([t], [{ type: 'appeared', track: t }], 0);
+  t.state.cues = { thumbsUp: true, standingUp: true };
+  assert.equal(ann.tick([t], [], 5000), 'Person A, on your left, is giving a thumbs-up and is standing up.');
 });
 
 // --- phrasing ---------------------------------------------------------

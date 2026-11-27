@@ -1,4 +1,4 @@
-import { FaceLandmarker, PoseLandmarker, FilesetResolver } from '@mediapipe/tasks-vision';
+import { FaceLandmarker, HandLandmarker, PoseLandmarker, FilesetResolver } from '@mediapipe/tasks-vision';
 import { MAX_FACES, DETECTION_CONFIDENCE, CROP_DETECTION_CONFIDENCE, HEAD_CROP_SIZE, POSE_LANDMARKS } from '../constants.js';
 
 // Everything is served from our own server (see scripts/setup-assets.mjs).
@@ -37,6 +37,17 @@ export async function createVisionModels() {
     })
   );
 
+  const hand = await withGpuFallback((delegate) =>
+    HandLandmarker.createFromOptions(fileset, {
+      baseOptions: { modelAssetPath: '/models/hand_landmarker.task', delegate },
+      runningMode: 'VIDEO',
+      numHands: MAX_FACES * 2,
+      minHandDetectionConfidence: DETECTION_CONFIDENCE,
+      minHandPresenceConfidence: DETECTION_CONFIDENCE,
+      minTrackingConfidence: DETECTION_CONFIDENCE,
+    })
+  );
+
   // Second face model for zoomed-in head crops (see detectPeople).
   const cropFace = await withGpuFallback((delegate) =>
     FaceLandmarker.createFromOptions(fileset, {
@@ -49,7 +60,7 @@ export async function createVisionModels() {
     })
   );
 
-  return { face: face.model, pose: pose.model, cropFace: cropFace.model, delegate: face.delegate };
+  return { face: face.model, pose: pose.model, hand: hand.model, cropFace: cropFace.model, delegate: face.delegate };
 }
 
 const { NOSE, L_EAR, R_EAR, L_SH, R_SH } = POSE_LANDMARKS;
@@ -72,6 +83,7 @@ const cropCtx = cropCanvas.getContext('2d');
  * Returns { faces: [{ landmarks, blendshapes, viaCrop }], poses: [landmarks] }.
  */
 let lastPoses = [];
+let lastHands = [];
 let lastCropFaces = [];
 
 export function detectPeople(models, source, timestamp, { refreshBodies = true } = {}) {
@@ -90,11 +102,13 @@ export function detectPeople(models, source, timestamp, { refreshBodies = true }
       if (faces.length >= MAX_FACES) break;
       if (!faces.some((g) => pointNearFace(f.landmarks[1], g.landmarks))) faces.push(f);
     }
-    return { faces, poses: lastPoses };
+    return { faces, poses: lastPoses, hands: lastHands };
   }
 
   const poses = models.pose.detectForVideo(source, timestamp + 0.5).landmarks;
+  const hands = models.hand.detectForVideo(source, timestamp + 1).landmarks;
   lastPoses = poses;
+  lastHands = hands;
   lastCropFaces = [];
 
   for (const pose of poses) {
@@ -125,7 +139,7 @@ export function detectPeople(models, source, timestamp, { refreshBodies = true }
     lastCropFaces.push(face);
   }
 
-  return { faces, poses };
+  return { faces, poses, hands };
 }
 
 function pointNearFace(pt, landmarks) {

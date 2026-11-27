@@ -1,3 +1,5 @@
+// * imports
+
 import { answerOffline } from './core/offline-answer.js';
 import { keepScreenOn, startCamera } from './platform/camera.js';
 import { createEmotionModel } from './platform/emotion.js';
@@ -7,33 +9,25 @@ import { beep, isSpeaking, speak, stopSpeaking, unlockAudio, unlockSpeech, vibra
 import { createVisionModels, detectPeople } from './platform/vision.js';
 
 import { createAnnouncer, positionOf, summarize } from './core/announcer.js';
-import { matchPose, updateCues } from './core/cues.js';
+import { matchHands, matchPose, updateCues } from './core/cues.js';
 import { describeEmotion, smoothProbs, stabilize } from './core/emotion-fusion.js';
 import { boxFromLandmarks } from './core/position.js';
 import { createTracker } from './core/tracker.js';
 import { captureLabeledFrame, createOnlineDescriber } from './platform/online.js';
+import { installGestures } from './ui/gestures.js';
 import { createOverlay } from './ui/overlay.js';
 
-// put all constants here
+// * all constants imported here
 import {
-  ACTIONABLE_SCAN_MS,
-  CUE_LABELS,
-  DOUBLE_TAP_MS,
-  EMOTION_COLORS,
-  EMOTION_HOLD_MS,
-  EMOTION_MIN_INTERVAL_MS,
-  FACE_FPS,
-  FALLBACK_PROBS,
-  FEATURES,
-  INTRO_TIMEOUT_MS,
-  LISTEN_END_TONE_HZ,
-  LISTEN_START_TONE_HZ,
-  LONG_PRESS_MS,
-  PERSON_LETTERS,
-  QUESTION_TIMEOUT_MS, SCAN_TIMEOUT_MS,
-  SUMMARY_TIMEOUT_MS,
-  VOICE,
+  ACTIONABLE_SCAN_MS, CUE_LABELS, EMOTION_COLORS,
+  EMOTION_HOLD_MS, EMOTION_MIN_INTERVAL_MS, FACE_FPS, FALLBACK_PROBS,
+  FEATURES, INTRO_TIMEOUT_MS, LISTEN_END_TONE_HZ, LISTEN_START_TONE_HZ,
+  PERSON_LETTERS, QUESTION_TIMEOUT_MS, SCAN_TIMEOUT_MS,
+  SUMMARY_TIMEOUT_MS, VOICE,
 } from './constants.js';
+
+
+// * fetch elements here
 
 const $ = (id) => document.getElementById(id);
 const startScreen = $('start-screen');
@@ -46,8 +40,10 @@ let emotionModel = null;
 let delegate = '';
 const online = createOnlineDescriber();
 
-// 1. Load models as soon as the page opens, so "Start" is instant.
+// * 1. Load models as soon as the page opens, so "Start" is instant.
 startScreen.disabled = true;
+
+// async waiting to load vision and emotion model, then enable start button.
 Promise.all([
   createVisionModels(),
   createEmotionModel().catch((e) => {
@@ -74,7 +70,7 @@ const announcer = createAnnouncer({ actionable: FEATURES.actionableCues, varied:
 // a new letter (recognizing returning people could come later via face recognition).
 let nextLetter = 0;
 
-// 2. Tap anywhere to start.
+// * 2. Tap anywhere to start.
 startScreen.addEventListener('click', async () => {
   if (!vision) return;
   unlockSpeech(); // must happen inside the tap
@@ -106,60 +102,40 @@ startScreen.addEventListener('click', async () => {
 //    Keyboard (laptop demo): Space = describe · Q = ask · P = pause · O = online/offline.
 const VOICE_QUESTIONS = FEATURES.voiceQuestions;
 let visible = [];
-let paused = false;
-let pausedAt = 0, pausedTotal = 0; // a paused clock, so resuming doesn't look like everyone left
+
 let onlinePending = false;
 let listening = false;
 let listeningSince = 0;
 let userRequestSeq = 0; // bumps on every user request, so stale background scans are dropped
 
-const gesture = { pointers: new Set(), max: 0, timer: null, longFired: false, tapTimer: null };
-liveScreen.addEventListener('pointerdown', (e) => {
-  gesture.pointers.add(e.pointerId);
-  if (gesture.pointers.size === 1) {
-    gesture.max = 1;
-    gesture.longFired = false;
-    gesture.cancelled = false;
-    gesture.timer = setTimeout(() => {
-      if (gesture.max !== 1) return;
-      gesture.longFired = true;
-      VOICE_QUESTIONS ? ask() : togglePause();
-    }, LONG_PRESS_MS);
-  }
-  gesture.max = Math.max(gesture.max, gesture.pointers.size);
-  if (gesture.pointers.size > 1) clearTimeout(gesture.timer);
-});
-liveScreen.addEventListener('pointerup', (e) => {
-  if (!gesture.pointers.delete(e.pointerId) || gesture.pointers.size) return;
-  clearTimeout(gesture.timer);
-  if (gesture.longFired || gesture.cancelled) return;
-  if (gesture.max >= 2) return toggleOnline();
-  if (!VOICE_QUESTIONS) return describeNow();
-  // Voice on: double tap = pause, so a single tap waits briefly to see if a second one follows.
-  if (gesture.tapTimer) {
-    clearTimeout(gesture.tapTimer);
-    gesture.tapTimer = null;
-    togglePause();
+// * 3a: Pause logic.
+
+let paused = false;
+let pausedAt = 0, pausedTotal = 0; // a paused clock, so resuming doesn't look like everyone left
+
+function togglePause() {
+  vibrate([40, 60, 40]);
+  paused = !paused;
+  if (paused) {
+    pausedAt = performance.now();
+    overlay.draw([]);
+    say('Paused.', { interrupt: true });
   } else {
-    gesture.tapTimer = setTimeout(() => { gesture.tapTimer = null; describeNow(); }, DOUBLE_TAP_MS);
+    pausedTotal += performance.now() - pausedAt;
+    say('Resumed.', { interrupt: true });
   }
-});
-liveScreen.addEventListener('pointercancel', (e) => {
-  // Android may cancel a held touch (e.g. for its own long-press handling).
-  // Keep the long-press timer running so "hold to ask" still fires; just make
-  // sure the release isn't also treated as a tap.
-  gesture.pointers.delete(e.pointerId);
-  if (gesture.max > 1) clearTimeout(gesture.timer);
-  gesture.cancelled = true;
-});
-// Block Android's press-and-hold menu / text selection on the live screen.
-liveScreen.addEventListener('contextmenu', (e) => e.preventDefault());
-window.addEventListener('keydown', (e) => {
-  if (liveScreen.classList.contains('hidden') || e.repeat) return;
-  if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); describeNow(); }
-  else if ((e.key === 'q' || e.key === 'Q') && VOICE_QUESTIONS) ask();
-  else if (e.key === 'p' || e.key === 'P') togglePause();
-  else if (e.key === 'o' || e.key === 'O') toggleOnline();
+  updateStatus(performance.now(), true);
+}
+
+// * 3b: Touch, mouse, and keyboard gestures.
+installGestures({
+  liveScreen,
+  keyboardTarget: window,
+  voiceQuestions: VOICE_QUESTIONS,
+  onAsk: ask,
+  onPause: togglePause,
+  onDescribe: describeNow,
+  onToggleOnline: toggleOnline,
 });
 
 const resumeHint = () => (VOICE_QUESTIONS ? 'Paused. Double tap to resume.' : 'Paused. Hold the screen to resume.');
@@ -247,19 +223,6 @@ async function answerSpokenAudio(audio) {
   if (res.heard && !/unclear/i.test(res.heard)) caption.textContent = `“${res.heard}” — ${res.text}`;
 }
 
-function togglePause() {
-  vibrate([40, 60, 40]);
-  paused = !paused;
-  if (paused) {
-    pausedAt = performance.now();
-    overlay.draw([]);
-    say('Paused.', { interrupt: true });
-  } else {
-    pausedTotal += performance.now() - pausedAt;
-    say('Resumed.', { interrupt: true });
-  }
-  updateStatus(performance.now(), true);
-}
 
 async function toggleOnline() {
   vibrate([20, 40, 20]);
@@ -369,7 +332,7 @@ function loop(frameTime) {
 
   // Faces (near: full frame; far: pose-guided head crops) + body poses
   const t0 = performance.now();
-  const { faces, poses } = detectPeople(vision, video, t0, { refreshBodies: frameNo % 2 === 0 });
+  const { faces, poses, hands } = detectPeople(vision, video, t0, { refreshBodies: frameNo % 2 === 0 });
   perf.faceMs = perf.faceMs * 0.8 + (performance.now() - t0) * 0.2;
 
   const detections = faces.map((f) => ({ box: boxFromLandmarks(f.landmarks), ...f }));
@@ -380,7 +343,13 @@ function loop(frameTime) {
   for (const t of visible) {
     const s = t.state;
     const pose = matchPose(t.box, poses);
-    s.cues = updateCues(s, { box: t.box, faceLandmarks: t.det.landmarks, pose, blendshapes: t.det.blendshapes }, now, { actionable: FEATURES.actionableCues });
+    s.cues = updateCues(s, {
+      box: t.box,
+      faceLandmarks: t.det.landmarks,
+      pose,
+      hands: matchHands(pose, hands, poses),
+      blendshapes: t.det.blendshapes,
+    }, now, { actionable: FEATURES.actionableCues });
     t.state.person ??= { letter: PERSON_LETTERS[nextLetter++ % PERSON_LETTERS.length] };
     const probs = s.probs || (emotionModel ? null : FALLBACK_PROBS);
     if (probs) s.emotion = stabilize(s, describeEmotion(probs, t.det.blendshapes), now, EMOTION_HOLD_MS);
@@ -415,7 +384,10 @@ function scheduleEmotion(now) {
 
 function toOverlay(t) {
   const emo = t.state.emotion;
-  const cues = Object.entries(t.state.cues || {}).filter(([k, on]) => on && CUE_LABELS[k] && !(k === 'handRaised' && t.state.cues.waving));
+  const cues = Object.entries(t.state.cues || {}).filter(([k, on]) =>
+    on && CUE_LABELS[k] &&
+    !(k === 'handRaised' && (t.state.cues.waving || t.state.cues.thumbsUp || t.state.cues.thumbsDown))
+  );
   return {
     box: t.box,
     color: EMOTION_COLORS[emo?.key] || '#cbd5e1',

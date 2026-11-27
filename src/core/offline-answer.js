@@ -34,6 +34,12 @@ export function answerOffline(question, visible) {
   if (/\b(talk|talking|speak|speaking|saying)\b/.test(q)) {
     return about((t) => (c(t).talkingToYou ? 'seems to be talking to you' : c(t).talkingToOther ? 'seems to be talking to someone else' : "doesn't seem to be talking"));
   }
+  if (/\bthumbs?\b/.test(q)) {
+    return about((t) => (c(t).thumbsUp ? 'is giving a thumbs-up' : c(t).thumbsDown ? 'is giving a thumbs-down' : "isn't showing a clear thumbs-up or thumbs-down"));
+  }
+  if (/\b(sit|sitting|stand|standing)\b/.test(q)) {
+    return about((t) => (c(t).sittingDown ? 'is sitting down' : c(t).standingUp ? 'is standing up' : "hasn't just changed between sitting and standing"));
+  }
   if (/\b(wave|waving|hand|handshake|shake)\b/.test(q)) {
     return about((t) => (c(t).handOut ? 'is holding out a hand' : c(t).waving ? 'is waving' : c(t).handRaised ? 'has a hand raised' : "isn't waving or holding out a hand"));
   }

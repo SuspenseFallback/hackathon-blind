@@ -48,7 +48,11 @@ const v = (they, one, many) => (they ? many : one);
 function cueClauses(cues = {}, { includeGaze = false, they = false } = {}) {
   const c = [];
   if (cues.waving) c.push(`${v(they, 'is', 'are')} waving${cues.lookingAtYou ? ' at you' : ''}`);
-  else if (cues.handRaised) c.push(`${v(they, 'has', 'have')} a hand raised`);
+  else if (cues.handRaised && !cues.thumbsUp && !cues.thumbsDown) c.push(`${v(they, 'has', 'have')} a hand raised`);
+  if (cues.thumbsUp) c.push(`${v(they, 'is', 'are')} giving a thumbs-up`);
+  if (cues.thumbsDown) c.push(`${v(they, 'is', 'are')} giving a thumbs-down`);
+  if (cues.standingUp) c.push(`${v(they, 'is', 'are')} standing up`);
+  if (cues.sittingDown) c.push(`${v(they, 'is', 'are')} sitting down`);
   if (cues.handOut) c.push(`${v(they, 'is', 'are')} holding out a hand, maybe for a handshake`);
   if (cues.talkingToYou) c.push(`${v(they, 'seems', 'seem')} to be talking to you`);
   else if (cues.talkingToOther) c.push(`${v(they, 'seems', 'seem')} to be talking to someone else`);

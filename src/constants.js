@@ -85,7 +85,7 @@ export const ANNOUNCE_COOLDOWN_MS = 2500; // minimum gap between any two automat
 export const PERSON_COOLDOWN_MS = 4000; // minimum gap between announcements about the same person (urgent cues skip this)
 export const INTRO_WAIT_MS = 1500; // wait up to this long for a new person's expression before introducing them anyway
 
-export const BASE_TRIGGER_CUES = ['waving', 'armsCrossed', 'handOnFace', 'comingCloser']; // body-language changes that get announced
+export const BASE_TRIGGER_CUES = ['waving', 'armsCrossed', 'handOnFace', 'comingCloser', 'standingUp', 'sittingDown', 'thumbsUp', 'thumbsDown']; // body-language changes that get announced
 export const ACTIONABLE_TRIGGER_CUES = ['handOut', 'talkingToYou', 'talkingToOther']; // extra cues announced when actionableCues is on
 export const URGENT_CUES = ['waving', 'handOut', 'talkingToYou']; // announced right away, skipping the per-person cooldown
 
@@ -104,6 +104,10 @@ export const CUE_LABELS = {
   handOut: 'hand held out',
   talkingToYou: 'talking to you',
   talkingToOther: 'talking to someone else',
+  standingUp: 'standing up',
+  sittingDown: 'sitting down',
+  thumbsUp: 'thumbs up',
+  thumbsDown: 'thumbs down',
 };
 
 // ---------------------------------------------------------------------------
@@ -182,7 +186,13 @@ export const EMOTION_COLORS = {
 // ! FIXED REFERENCE VALUES: set by the models. Don't change these.
 // ---------------------------------------------------------------------------
 // MediaPipe body (pose) landmark numbers.
-export const POSE_LANDMARKS = { NOSE: 0, L_EAR: 7, R_EAR: 8, L_SH: 11, R_SH: 12, L_EL: 13, R_EL: 14, L_WR: 15, R_WR: 16, L_HIP: 23, R_HIP: 24 };
+export const POSE_LANDMARKS = { NOSE: 0, L_EAR: 7, R_EAR: 8, L_SH: 11, R_SH: 12, L_EL: 13, R_EL: 14, L_WR: 15, R_WR: 16, L_HIP: 23, R_HIP: 24, L_KNEE: 25, R_KNEE: 26, L_ANKLE: 27, R_ANKLE: 28 };
+// MediaPipe hand landmark numbers.
+export const HAND_LANDMARKS = {
+  WRIST: 0, THUMB_MCP: 2, THUMB_TIP: 4,
+  INDEX_PIP: 6, INDEX_TIP: 8, MIDDLE_MCP: 9, MIDDLE_PIP: 10, MIDDLE_TIP: 12,
+  RING_PIP: 14, RING_TIP: 16, PINKY_PIP: 18, PINKY_TIP: 20,
+};
 // MediaPipe face mesh landmark numbers (nose tip and the two sides of the face).
 export const FACE_LANDMARKS = { NOSE_TIP: 1, FACE_R_EDGE: 234, FACE_L_EDGE: 454 };
 
