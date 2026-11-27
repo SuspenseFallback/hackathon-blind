@@ -3,6 +3,7 @@ import { createVisionModels, detectPeople, sampleTorso } from './platform/vision
 import { createEmotionModel } from './platform/emotion.js';
 import { speak, unlockSpeech, vibrate, isSpeaking, unlockAudio, beep, stopSpeaking, kokoro, voiceName } from './platform/speech.js';
 import { canListen, listenOnce } from './platform/listen.js';
+import { canRecord, recordQuestion } from './platform/recorder.js';
 import { answerOffline } from './core/offline-answer.js';
 import { FEATURES, ACTIONABLE_SCAN_MS, VOICE } from './config.js';
 import { createOverlay, EMOTION_COLORS } from './ui/overlay.js';
@@ -167,9 +168,15 @@ function describeNow() {
 }
 
 // --- Voice questions (FEATURES.voiceQuestions) ------------------------------
+// Set when the browser's speech recognition can't reach its server even though
+// we're online (common on Mac: Brave/Arc, or a VPN blocking Google's speech
+// service). From then on, questions are recorded and sent to Gemini as audio.
+let webSpeechBroken = false;
+
 async function ask() {
   if (paused) return say(resumeHint(), { interrupt: true });
-  if (!canListen) return say("Voice questions aren't supported in this browser.", { interrupt: true });
+  const useWebSpeech = canListen && !webSpeechBroken;
+  if (!useWebSpeech && !canRecord) return say("Voice questions aren't supported in this browser.", { interrupt: true });
   // Safety net: if a previous listen somehow never finished, don't block forever.
   if (listening && performance.now() - listeningSince < 12000) return;
   userRequestSeq++;
@@ -180,22 +187,61 @@ async function ask() {
   caption.textContent = 'Listening…';
   caption.dataset.source = 'offline';
   listeningSince = performance.now();
-  let question = null, error = null;
+  let question = null, audio = null, error = null;
   try {
-    ({ text: question, error } = await listenOnce());
+    if (useWebSpeech) {
+      ({ text: question, error } = await listenOnce());
+      if ((error === 'network' || error === 'service-not-allowed') && navigator.onLine) {
+        // Speech service unreachable but we're online: record instead (this and later questions).
+        console.info(`Browser speech recognition failed (${error}); switching to recorded questions via Gemini.`);
+        webSpeechBroken = true;
+        error = null;
+        if (canRecord && online.usable()) ({ wav: audio, error } = await recordQuestion());
+        else error = 'network';
+      }
+    } else if (online.usable()) {
+      ({ wav: audio, error } = await recordQuestion());
+    } else {
+      error = 'network'; // recorded questions are answered by Gemini, which needs internet
+    }
   } finally {
     listening = false; // always reset, or every later "hold to ask" would be ignored
   }
   beep(660, 90);
-  if (error) console.warn('Speech recognition error:', error);
-  if (error === 'not-allowed' || error === 'service-not-allowed') {
+  if (error) console.warn('Voice question error:', error);
+  if (error === 'not-allowed') {
     return say("I can't use the microphone. Please allow microphone access for this page.", { interrupt: true });
   }
+  if (error === 'no-microphone') return say("I can't find a microphone.", { interrupt: true });
   if (error === 'network') return say('Voice questions need an internet connection.', { interrupt: true });
+  if (audio) return answerSpokenAudio(audio);
   if (!question) return say("I didn't catch that. Hold the screen and try again.", { interrupt: true });
   caption.textContent = `“${question}”`;
   // On-device answer first; Gemini upgrades it when online.
   speakSmart(answerOffline(question, visible), 'question', { interrupt: true, question });
+}
+
+/** A recorded question: Gemini hears the audio and answers from the camera frame in one call. */
+async function answerSpokenAudio(audio) {
+  caption.textContent = 'Thinking…';
+  onlinePending = true;
+  let res = null;
+  try {
+    const people = peopleForOnline();
+    res = await online.describe(
+      { kind: 'question', audio, draft: summarize(visible), actionable: FEATURES.actionableCues, people: withoutBoxes(people), image: captureLabeledFrame(video, people) },
+      QUESTION_TIMEOUT_MS + 2000, // audio takes a little longer to process
+      { force: true, full: true }
+    );
+  } catch (e) {
+    console.warn('Spoken question failed', e);
+  } finally {
+    onlinePending = false;
+  }
+  if (paused) return;
+  if (!res?.text) return say("Sorry, I couldn't answer that right now.", { interrupt: true });
+  say(res.text, { interrupt: true, source: 'online' });
+  if (res.heard && !/unclear/i.test(res.heard)) caption.textContent = `“${res.heard}” — ${res.text}`;
 }
 
 function togglePause() {

@@ -10,7 +10,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "dev:phone": "vite --mode phone",
-    "test": "node --test tests/core.test.mjs tests/server.test.mjs"
+    "test": "node --test tests/core.test.mjs tests/server.test.mjs tests/recorder.test.mjs"
   },
   "dependencies": {
     "@huggingface/transformers": "^3.8.1",

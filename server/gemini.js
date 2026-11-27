@@ -20,13 +20,24 @@ const ACTIONABLE_RULES = `
   trying to get their attention, or people talking to each other rather than to the user.
   Say it plainly as what is happening, e.g. "Person A is holding out a hand to shake yours."`;
 
-export function buildPrompt({ kind, draft, people = [], focus, question, actionable }) {
+export function buildPrompt({ kind, draft, people = [], focus, question, audio, actionable }) {
   const lines = people.map(
     (p) => `- Person ${p.label}: ${p.position}; on-device reading: ${p.emotion || 'unknown'}${p.cues?.length ? `; ${p.cues.join(', ')}` : ''}${p.color ? `; wearing ${p.color}` : ''}`
   );
   const readings = `On-device readings (may be wrong; trust the image):\n${lines.join('\n') || '- nobody detected'}`;
 
   let task;
+  if (kind === 'question' && audio) {
+    // Spoken question sent as audio (the browser's speech recognition wasn't available).
+    task = `The user asked a question out loud; it is in the attached audio clip.
+Reply in exactly this format, two lines:
+Q: <the question you heard, word for word>
+A: <your answer from the image, 1 or 2 short sentences, at most 40 words>
+If the audio has no clear question, reply exactly:
+Q: (unclear)
+A: Sorry, I didn't catch that.`;
+    return `${task}\n${readings}`;
+  }
   if (kind === 'question') {
     task = `The user asked out loud: "${String(question).slice(0, 300)}"
 Answer that question directly from the image in 1 or 2 short sentences (at most 40 words). If you can't tell from the image, say so briefly.`;
@@ -63,12 +74,16 @@ export async function describeWithGemini(request, { apiKey, model = DEFAULT_MODE
     contents: [
       {
         role: 'user',
-        parts: [{ text: buildPrompt(request) }, { inlineData: { mimeType: 'image/jpeg', data: request.image } }],
+        parts: [
+          { text: buildPrompt(request) },
+          { inlineData: { mimeType: 'image/jpeg', data: request.image } },
+          ...(request.audio ? [{ inlineData: { mimeType: 'audio/wav', data: request.audio } }] : []),
+        ],
       },
     ],
     generationConfig: {
       temperature: request.kind === 'scan' ? 0.1 : 0.4,
-      maxOutputTokens: 120,
+      maxOutputTokens: request.audio ? 160 : 120,
       ...(withThinking ? { thinkingConfig: { thinkingLevel: 'minimal' } } : {}),
     },
   });
@@ -99,6 +114,11 @@ export async function describeWithGemini(request, { apiKey, model = DEFAULT_MODE
     .replace(/\s+/g, ' ')
     .trim();
   if (!text) throw Object.assign(new Error('Gemini returned no text'), { status: 502 });
+  if (request.audio) {
+    // "Q: ... A: ..." -> heard question (for the caption) + the answer to speak.
+    const m = text.match(/Q:\s*(.*?)\s*A:\s*(.*)$/is);
+    if (m) return { text: m[2].trim(), heard: m[1].trim(), model, ms: Date.now() - start };
+  }
   return { text, model, ms: Date.now() - start };
 }
 

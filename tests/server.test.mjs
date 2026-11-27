@@ -58,3 +58,18 @@ test('question, scan and actionable prompts', async (t) => {
   assert.match(sent.systemInstruction.parts[0].text, /Lead with/);
   assert.equal(sent.generationConfig.temperature, 0.1);
 });
+
+test('spoken (audio) questions: audio attached, reply split into heard + answer', async (t) => {
+  let sent;
+  globalThis.fetch = async (_u, opts) => {
+    sent = JSON.parse(opts.body);
+    return reply(200, { candidates: [{ content: { parts: [{ text: 'Q: Is she smiling?\nA: Person A, on your left, is smiling at you.' }] } }] });
+  };
+  t.after(() => (globalThis.fetch = realFetch));
+  const out = await describeWithGemini({ kind: 'question', audio: 'WAVDATA', image: 'IMG', draft: 'd', people: [] }, { apiKey: 'k' });
+  assert.equal(out.heard, 'Is she smiling?');
+  assert.equal(out.text, 'Person A, on your left, is smiling at you.');
+  const parts = sent.contents[0].parts;
+  assert.deepEqual(parts[2], { inlineData: { mimeType: 'audio/wav', data: 'WAVDATA' } });
+  assert.match(parts[0].text, /Q: <the question you heard/);
+});

@@ -59,7 +59,7 @@ export function createOnlineDescriber() {
    * Resolves to Gemini's text, or null on timeout/error (caller uses the draft).
    * force: run even if another call is in flight (the user asked; don't wait for a background scan).
    */
-  async function describe(request, timeoutMs, { force = false } = {}) {
+  async function describe(request, timeoutMs, { force = false, full = false } = {}) {
     if (!state.enabled || !state.available || (state.busy && !force)) return null;
     state.busy = true;
     const t0 = performance.now();
@@ -71,10 +71,11 @@ export function createOnlineDescriber() {
         signal: AbortSignal.timeout(timeoutMs),
       });
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.status);
-      const { text } = await r.json();
+      const body = await r.json();
       state.lastMs = performance.now() - t0;
       state.failures = 0;
-      return text || null;
+      if (full) return body.text ? body : null; // { text, heard, model, ms }
+      return body.text || null;
     } catch (e) {
       console.warn('Online describe failed, using offline sentence:', e.message || e);
       state.lastMs = null;
