@@ -1,7 +1,11 @@
 // Server-side only: calls Gemini so the API key never reaches the phone.
 // Used by the Vite dev server (vite.config.js) and by Vercel (api/describe.js).
 
-export const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
+import {
+  GEMINI_DEFAULT_MODEL, GEMINI_TIMEOUT_MS, GEMINI_TEMPERATURE, GEMINI_SCAN_TEMPERATURE, GEMINI_MAX_TOKENS,
+  GEMINI_MAX_TOKENS_AUDIO, RATE_LIMIT_PER_MINUTE, RATE_LIMIT_PER_DAY, MAX_REQUEST_BYTES,
+} from '../src/constants.js';
+
 
 const SYSTEM = `You are the eyes of a blind person, speaking into their earpiece in real time.
 Describe the people in the photo: facial expression, emotion, and body language that matters socially
@@ -63,7 +67,7 @@ export function systemFor({ actionable }) {
  * request: { kind: 'summary' | 'intro', draft, people, image (base64 JPEG) }
  * returns { text, model, ms }
  */
-export async function describeWithGemini(request, { apiKey, model = DEFAULT_MODEL, timeoutMs = 8000 } = {}) {
+export async function describeWithGemini(request, { apiKey, model = GEMINI_DEFAULT_MODEL, timeoutMs = GEMINI_TIMEOUT_MS } = {}) {
   if (!apiKey) throw Object.assign(new Error('GEMINI_API_KEY is not set'), { status: 503 });
   if (request?.kind === 'warmup') return warmup(apiKey, model, t0());
   if (!request?.image || (!request?.draft && request?.kind !== 'scan')) throw Object.assign(new Error('image and draft are required'), { status: 400 });
@@ -82,8 +86,8 @@ export async function describeWithGemini(request, { apiKey, model = DEFAULT_MODE
       },
     ],
     generationConfig: {
-      temperature: request.kind === 'scan' ? 0.1 : 0.4,
-      maxOutputTokens: request.audio ? 160 : 120,
+      temperature: request.kind === 'scan' ? GEMINI_SCAN_TEMPERATURE : GEMINI_TEMPERATURE,
+      maxOutputTokens: request.audio ? GEMINI_MAX_TOKENS_AUDIO : GEMINI_MAX_TOKENS,
       ...(withThinking ? { thinkingConfig: { thinkingLevel: 'minimal' } } : {}),
     },
   });
@@ -144,7 +148,7 @@ async function warmup(apiKey, model, start) {
 //  3. Rate limits per IP and per day (in memory, per server instance).
 // Locally (no ACCESS_CODE in .env) only 2 and 3 apply.
 // ---------------------------------------------------------------------------
-export function createGuard({ perMinute = 30, perDay = 1500 } = {}) {
+export function createGuard({ perMinute = RATE_LIMIT_PER_MINUTE, perDay = RATE_LIMIT_PER_DAY } = {}) {
   const byIp = new Map(); // ip -> timestamps (last minute)
   let day = '', dayCount = 0;
 
@@ -194,7 +198,7 @@ export function createHandlers(getConfig) {
   }
 
   function health(req, res) {
-    const { apiKey, model = DEFAULT_MODEL, accessCode } = getConfig();
+    const { apiKey, model = GEMINI_DEFAULT_MODEL, accessCode } = getConfig();
     const codeOk = !accessCode || header(req, 'x-access-code') === accessCode;
     send(res, 200, { online: Boolean(apiKey) && codeOk, model, ...(codeOk ? {} : { reason: 'access code required' }) });
   }
@@ -206,7 +210,7 @@ function readBody(req) {
     let data = '';
     req.on('data', (c) => {
       data += c;
-      if (data.length > 2_000_000) reject(Object.assign(new Error('Body too large'), { status: 413 }));
+      if (data.length > MAX_REQUEST_BYTES) reject(Object.assign(new Error('Body too large'), { status: 413 }));
     });
     req.on('end', () => resolve(data));
     req.on('error', reject);

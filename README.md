@@ -52,7 +52,7 @@ sentence is spoken instead. Quick changes (expressions, gestures) are always on-
 Captions spoken from Gemini show a ☁ badge.
 
 ## Feature switches
-`src/config.js` turns features on/off:
+`src/constants.js` holds every setting (feature switches, timings, limits), each with a short explanation. Feature switches:
 - `voiceQuestions`: hold the screen (or press Q) and ask out loud ("Is she looking at me?").
   Gemini answers from the frame; offline, an on-device answer (`core/offline-answer.js`).
 - `actionableCues`: things the user can respond to. On-device: talking to you / to someone else,

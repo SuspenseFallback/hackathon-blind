@@ -3,7 +3,8 @@
 // its server (common on Mac: Brave/Arc/Firefox, or a VPN blocking Google's
 // speech service). The audio goes to Gemini, which understands it directly.
 
-const TARGET_RATE = 16000; // plenty for speech, keeps the upload small
+import { RECORD_MAX_MS, RECORD_SILENCE_MS, RECORD_NO_SPEECH_MS, RECORD_SAMPLE_RATE } from '../constants.js';
+
 
 export const canRecord = Boolean(navigator.mediaDevices?.getUserMedia && (window.AudioContext || window.webkitAudioContext));
 
@@ -11,7 +12,7 @@ export const canRecord = Boolean(navigator.mediaDevices?.getUserMedia && (window
  * Records until the speaker stops talking (silenceMs of quiet after speech),
  * or maxMs. Always settles: resolves { wav (base64) | null, heardSpeech, error }.
  */
-export async function recordQuestion({ maxMs = 8000, silenceMs = 1200, noSpeechMs = 4000 } = {}) {
+export async function recordQuestion({ maxMs = RECORD_MAX_MS, silenceMs = RECORD_SILENCE_MS, noSpeechMs = RECORD_NO_SPEECH_MS } = {}) {
   let stream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } });
@@ -36,7 +37,7 @@ export async function recordQuestion({ maxMs = 8000, silenceMs = 1200, noSpeechM
       stream.getTracks().forEach((t) => t.stop()); // release the microphone
       ctx.close();
       if (!heardSpeech) return resolve({ wav: null, heardSpeech: false, error: null });
-      resolve({ wav: encodeWav(downsample(concat(chunks), ctx.sampleRate, TARGET_RATE), TARGET_RATE), heardSpeech, error: null });
+      resolve({ wav: encodeWav(downsample(concat(chunks), ctx.sampleRate, RECORD_SAMPLE_RATE), RECORD_SAMPLE_RATE), heardSpeech, error: null });
     };
 
     proc.onaudioprocess = (e) => {

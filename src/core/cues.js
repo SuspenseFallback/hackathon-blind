@@ -1,9 +1,9 @@
 // Body-language and gaze cues from MediaPipe landmarks. Pure logic.
 
-// Pose landmark indices (MediaPipe BlazePose):
-const NOSE = 0, L_SH = 11, R_SH = 12, L_EL = 13, R_EL = 14, L_WR = 15, R_WR = 16, L_HIP = 23, R_HIP = 24;
-// Face mesh indices:
-const NOSE_TIP = 1, FACE_R_EDGE = 234, FACE_L_EDGE = 454;
+import { POSE_LANDMARKS, FACE_LANDMARKS } from '../constants.js';
+
+const { NOSE, L_SH, R_SH, L_EL, R_EL, L_WR, R_WR, L_HIP, R_HIP } = POSE_LANDMARKS;
+const { NOSE_TIP, FACE_R_EDGE, FACE_L_EDGE } = FACE_LANDMARKS;
 
 const vis = (p, min = 0.5) => p && (p.visibility ?? 1) >= min;
 

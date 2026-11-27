@@ -1,3 +1,5 @@
+import { FRAME_MAX_SIZE, FRAME_JPEG_QUALITY, HEALTH_TIMEOUT_MS, HEALTH_RECHECK_MS, FAILURES_BEFORE_OFFLINE } from '../constants.js';
+
 // Online mode: asks Gemini (through our /api proxy) to describe the scene.
 // Always raced against a timeout; the caller falls back to the offline sentence.
 
@@ -12,7 +14,6 @@ const accessHeaders = () => {
   return code ? { 'x-access-code': code } : {};
 };
 
-const FRAME_MAX = 512; // longest side of the image we send (small = fast upload)
 const frameCanvas = document.createElement('canvas');
 const frameCtx = frameCanvas.getContext('2d');
 
@@ -22,7 +23,7 @@ const frameCtx = frameCanvas.getContext('2d');
  */
 export function captureLabeledFrame(video, people) {
   const vw = video.videoWidth || video.width, vh = video.videoHeight || video.height; // <video> or <canvas>
-  const scale = FRAME_MAX / Math.max(vw, vh);
+  const scale = FRAME_MAX_SIZE / Math.max(vw, vh);
   const w = (frameCanvas.width = Math.round(vw * scale));
   const h = (frameCanvas.height = Math.round(vh * scale));
   frameCtx.drawImage(video, 0, 0, w, h);
@@ -43,7 +44,7 @@ export function captureLabeledFrame(video, people) {
     frameCtx.fillStyle = '#000';
     frameCtx.fillText(tag, bx + 4, Math.max(0, by - th) + th - 6);
   }
-  return frameCanvas.toDataURL('image/jpeg', 0.7).split(',')[1];
+  return frameCanvas.toDataURL('image/jpeg', FRAME_JPEG_QUALITY).split(',')[1];
 }
 
 export function createOnlineDescriber() {
@@ -51,7 +52,7 @@ export function createOnlineDescriber() {
 
   async function checkHealth() {
     try {
-      const r = await fetch('/api/health', { headers: accessHeaders(), signal: AbortSignal.timeout(3000) });
+      const r = await fetch('/api/health', { headers: accessHeaders(), signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS) });
       const j = await r.json();
       state.available = Boolean(j.online) && navigator.onLine;
       state.model = j.model;
@@ -62,7 +63,7 @@ export function createOnlineDescriber() {
     return state.available;
   }
   checkHealth();
-  setInterval(() => { if (!state.available) checkHealth(); }, 30000);
+  setInterval(() => { if (!state.available) checkHealth(); }, HEALTH_RECHECK_MS);
   window.addEventListener('online', checkHealth);
   window.addEventListener('offline', () => (state.available = false));
 
@@ -91,7 +92,7 @@ export function createOnlineDescriber() {
       console.warn('Online describe failed, using offline sentence:', e.message || e);
       state.lastMs = null;
       // Two failures in a row: assume offline until the next health check.
-      if (++state.failures >= 2) state.available = false;
+      if (++state.failures >= FAILURES_BEFORE_OFFLINE) state.available = false;
       return null;
     } finally {
       state.busy = false;

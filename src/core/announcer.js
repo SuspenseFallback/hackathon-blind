@@ -3,16 +3,14 @@
 // Pure logic: returns text; the caller speaks it.
 import { horizontalZone, distanceBand, zonePhrase } from './position.js';
 import { pick, numberWord } from './phrasing.js';
+import {
+  BASE_TRIGGER_CUES, ACTIONABLE_TRIGGER_CUES, URGENT_CUES as URGENT, ORDINALS,
+  ANNOUNCE_COOLDOWN_MS, PERSON_COOLDOWN_MS, INTRO_WAIT_MS,
+} from '../constants.js';
 
-const BASE_TRIGGERS = ['waving', 'armsCrossed', 'handOnFace', 'comingCloser'];
-// Actionable cues (FEATURES.actionableCues): things the user can respond to.
-const ACTIONABLE_TRIGGERS = ['handOut', 'talkingToYou', 'talkingToOther'];
-// Urgent cues skip the per-person cooldown.
-const URGENT = ['waving', 'handOut', 'talkingToYou'];
 
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const centerX = (t) => t.box.x + t.box.w / 2;
-const ORDINALS = ['first', 'second', 'third', 'fourth'];
 
 /** "on your left", "in the middle", "on your far right", ... relative to everyone in view. */
 export function positionOf(track, visible) {
@@ -96,8 +94,8 @@ export function summarize(visible, { varied = false } = {}) {
   return `${count} ${parts.join(' ')}`;
 }
 
-export function createAnnouncer({ cooldownMs = 2500, personCooldownMs = 4000, introWaitMs = 1500, actionable = false, varied = false } = {}) {
-  const TRIGGER_CUES = actionable ? [...BASE_TRIGGERS, ...ACTIONABLE_TRIGGERS] : BASE_TRIGGERS;
+export function createAnnouncer({ cooldownMs = ANNOUNCE_COOLDOWN_MS, personCooldownMs = PERSON_COOLDOWN_MS, introWaitMs = INTRO_WAIT_MS, actionable = false, varied = false } = {}) {
+  const TRIGGER_CUES = actionable ? [...BASE_TRIGGER_CUES, ...ACTIONABLE_TRIGGER_CUES] : BASE_TRIGGER_CUES;
   let lastSpoke = -Infinity;
   let lastKind = null;
   let lastTrack = null;

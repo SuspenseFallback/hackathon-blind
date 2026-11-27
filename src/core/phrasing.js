@@ -1,3 +1,5 @@
+import { NUMBER_WORDS } from '../constants.js';
+
 // Varied wording, so repeated announcements sound less canned. Pure logic.
 // With varied=false the first option is always used (predictable, for tests).
 const lastPick = new Map();
@@ -12,5 +14,4 @@ export function pick(key, options, varied = true) {
   return options[i];
 }
 
-const WORDS = ['no', 'one', 'two', 'three', 'four', 'five', 'six'];
-export const numberWord = (n) => WORDS[n] ?? String(n);
+export const numberWord = (n) => NUMBER_WORDS[n] ?? String(n);

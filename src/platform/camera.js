@@ -1,3 +1,5 @@
+import { CAMERA_WIDTH, CAMERA_HEIGHT } from '../constants.js';
+
 // Opens the rear camera (falls back to any camera, e.g. a laptop webcam).
 export async function startCamera(video) {
   if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
@@ -7,7 +9,7 @@ export async function startCamera(video) {
   }
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: false,
-    video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+    video: { facingMode: { ideal: 'environment' }, width: { ideal: CAMERA_WIDTH }, height: { ideal: CAMERA_HEIGHT } },
   });
   video.srcObject = stream;
   await video.play();

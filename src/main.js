@@ -1,34 +1,39 @@
-import { startCamera, keepScreenOn } from './platform/camera.js';
-import { createVisionModels, detectPeople } from './platform/vision.js';
+import { answerOffline } from './core/offline-answer.js';
+import { keepScreenOn, startCamera } from './platform/camera.js';
 import { createEmotionModel } from './platform/emotion.js';
-import { speak, unlockSpeech, vibrate, isSpeaking, unlockAudio, beep, stopSpeaking } from './platform/speech.js';
 import { canListen, listenOnce } from './platform/listen.js';
 import { canRecord, recordQuestion } from './platform/recorder.js';
-import { answerOffline } from './core/offline-answer.js';
-import { FEATURES, ACTIONABLE_SCAN_MS, VOICE } from './config.js';
-import { createOverlay, EMOTION_COLORS } from './ui/overlay.js';
+import { beep, isSpeaking, speak, stopSpeaking, unlockAudio, unlockSpeech, vibrate } from './platform/speech.js';
+import { createVisionModels, detectPeople } from './platform/vision.js';
+
+import { createAnnouncer, positionOf, summarize } from './core/announcer.js';
+import { matchPose, updateCues } from './core/cues.js';
+import { describeEmotion, smoothProbs, stabilize } from './core/emotion-fusion.js';
 import { boxFromLandmarks } from './core/position.js';
 import { createTracker } from './core/tracker.js';
-import { updateCues, matchPose } from './core/cues.js';
-import { smoothProbs, describeEmotion, stabilize } from './core/emotion-fusion.js';
-import { createAnnouncer, summarize, positionOf } from './core/announcer.js';
-import { createOnlineDescriber, captureLabeledFrame } from './platform/online.js';
+import { captureLabeledFrame, createOnlineDescriber } from './platform/online.js';
+import { createOverlay } from './ui/overlay.js';
 
-// Run rates, tuned to keep a phone cool.
-const FACE_FPS = 15;
-const EMOTION_MIN_INTERVAL_MS = 200; // per person, ~5 fps max
-const EMOTION_HOLD_MS = 1200; // a new expression must hold this long before it counts
-
-// Online mode (Gemini): how long to wait before falling back to the offline sentence.
-const INTRO_TIMEOUT_MS = 2500;
-const SUMMARY_TIMEOUT_MS = 4000; // the user asked, so a slightly longer wait is OK
-const QUESTION_TIMEOUT_MS = 5000;
-const SCAN_TIMEOUT_MS = 4000;
-const LONG_PRESS_MS = 600;
-const DOUBLE_TAP_MS = 300;
-
-// Used when the emotion model is unavailable: blendshapes alone still detect smiles etc.
-const FALLBACK_PROBS = { anger: 0.05, contempt: 0.05, disgust: 0.05, fear: 0.05, happiness: 0.1, neutral: 0.55, sadness: 0.05, surprise: 0.1 };
+// put all constants here
+import {
+  ACTIONABLE_SCAN_MS,
+  CUE_LABELS,
+  DOUBLE_TAP_MS,
+  EMOTION_COLORS,
+  EMOTION_HOLD_MS,
+  EMOTION_MIN_INTERVAL_MS,
+  FACE_FPS,
+  FALLBACK_PROBS,
+  FEATURES,
+  INTRO_TIMEOUT_MS,
+  LISTEN_END_TONE_HZ,
+  LISTEN_START_TONE_HZ,
+  LONG_PRESS_MS,
+  PERSON_LETTERS,
+  QUESTION_TIMEOUT_MS, SCAN_TIMEOUT_MS,
+  SUMMARY_TIMEOUT_MS,
+  VOICE,
+} from './constants.js';
 
 const $ = (id) => document.getElementById(id);
 const startScreen = $('start-screen');
@@ -67,7 +72,6 @@ const tracker = createTracker();
 const announcer = createAnnouncer({ actionable: FEATURES.actionableCues, varied: VOICE.varied });
 // Person A, B, C... while they're in view. Someone who leaves and comes back gets
 // a new letter (recognizing returning people could come later via face recognition).
-const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 let nextLetter = 0;
 
 // 2. Tap anywhere to start.
@@ -182,7 +186,7 @@ async function ask() {
   stopSpeaking(); // don't let it hear itself
   listening = true;
   vibrate(50);
-  beep(880);
+  beep(LISTEN_START_TONE_HZ);
   caption.textContent = 'Listening…';
   caption.dataset.source = 'offline';
   listeningSince = performance.now();
@@ -206,7 +210,7 @@ async function ask() {
   } finally {
     listening = false; // always reset, or every later "hold to ask" would be ignored
   }
-  beep(660, 90);
+  beep(LISTEN_END_TONE_HZ, 90);
   if (error) console.warn('Voice question error:', error);
   if (error === 'not-allowed') {
     return say("I can't use the microphone. Please allow microphone access for this page.", { interrupt: true });
@@ -377,7 +381,7 @@ function loop(frameTime) {
     const s = t.state;
     const pose = matchPose(t.box, poses);
     s.cues = updateCues(s, { box: t.box, faceLandmarks: t.det.landmarks, pose, blendshapes: t.det.blendshapes }, now, { actionable: FEATURES.actionableCues });
-    t.state.person ??= { letter: LETTERS[nextLetter++ % LETTERS.length] };
+    t.state.person ??= { letter: PERSON_LETTERS[nextLetter++ % PERSON_LETTERS.length] };
     const probs = s.probs || (emotionModel ? null : FALLBACK_PROBS);
     if (probs) s.emotion = stabilize(s, describeEmotion(probs, t.det.blendshapes), now, EMOTION_HOLD_MS);
   }
@@ -408,12 +412,6 @@ function scheduleEmotion(now) {
   });
 }
 
-const CUE_LABELS = {
-  waving: 'waving', handRaised: 'hand up', armsCrossed: 'arms crossed', handOnFace: 'hand on face', comingCloser: 'approaching',
-  lookingAtYou: 'looking at you', lookingAway: 'looking away',
-  // actionable cues (FEATURES.actionableCues)
-  handOut: 'hand held out', talkingToYou: 'talking to you', talkingToOther: 'talking to someone else',
-};
 
 function toOverlay(t) {
   const emo = t.state.emotion;

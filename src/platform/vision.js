@@ -1,6 +1,5 @@
 import { FaceLandmarker, PoseLandmarker, FilesetResolver } from '@mediapipe/tasks-vision';
-
-export const MAX_FACES = 4;
+import { MAX_FACES, DETECTION_CONFIDENCE, CROP_DETECTION_CONFIDENCE, HEAD_CROP_SIZE, POSE_LANDMARKS } from '../constants.js';
 
 // Everything is served from our own server (see scripts/setup-assets.mjs).
 async function withGpuFallback(create) {
@@ -21,9 +20,9 @@ export async function createVisionModels() {
       runningMode: 'VIDEO',
       numFaces: MAX_FACES,
       outputFaceBlendshapes: true,
-      minFaceDetectionConfidence: 0.5,
-      minFacePresenceConfidence: 0.5,
-      minTrackingConfidence: 0.5,
+      minFaceDetectionConfidence: DETECTION_CONFIDENCE,
+      minFacePresenceConfidence: DETECTION_CONFIDENCE,
+      minTrackingConfidence: DETECTION_CONFIDENCE,
     })
   );
 
@@ -32,9 +31,9 @@ export async function createVisionModels() {
       baseOptions: { modelAssetPath: '/models/pose_landmarker_lite.task', delegate },
       runningMode: 'VIDEO',
       numPoses: MAX_FACES,
-      minPoseDetectionConfidence: 0.5,
-      minPosePresenceConfidence: 0.5,
-      minTrackingConfidence: 0.5,
+      minPoseDetectionConfidence: DETECTION_CONFIDENCE,
+      minPosePresenceConfidence: DETECTION_CONFIDENCE,
+      minTrackingConfidence: DETECTION_CONFIDENCE,
     })
   );
 
@@ -45,17 +44,17 @@ export async function createVisionModels() {
       runningMode: 'IMAGE',
       numFaces: 1,
       outputFaceBlendshapes: true,
-      minFaceDetectionConfidence: 0.4,
-      minFacePresenceConfidence: 0.4,
+      minFaceDetectionConfidence: CROP_DETECTION_CONFIDENCE,
+      minFacePresenceConfidence: CROP_DETECTION_CONFIDENCE,
     })
   );
 
   return { face: face.model, pose: pose.model, cropFace: cropFace.model, delegate: face.delegate };
 }
 
-const CROP_SIZE = 256;
+const { NOSE, L_EAR, R_EAR, L_SH, R_SH } = POSE_LANDMARKS;
 const cropCanvas = document.createElement('canvas');
-cropCanvas.width = cropCanvas.height = CROP_SIZE;
+cropCanvas.width = cropCanvas.height = HEAD_CROP_SIZE;
 const cropCtx = cropCanvas.getContext('2d');
 
 /**
@@ -100,18 +99,18 @@ export function detectPeople(models, source, timestamp, { refreshBodies = true }
 
   for (const pose of poses) {
     if (faces.length >= MAX_FACES) break;
-    const nose = pose[0];
+    const nose = pose[NOSE];
     if (!nose || faces.some((f) => pointNearFace(nose, f.landmarks))) continue;
 
     // Crop size from shoulder width (or ear distance if shoulders are hidden).
-    const shW = Math.abs(pose[11].x - pose[12].x) * W;
-    const earW = Math.abs(pose[7].x - pose[8].x) * W;
+    const shW = Math.abs(pose[L_SH].x - pose[R_SH].x) * W;
+    const earW = Math.abs(pose[L_EAR].x - pose[R_EAR].x) * W;
     const side = Math.max(shW * 1.6, earW * 3, 64);
     const sx = nose.x * W - side / 2, sy = nose.y * H - side / 2;
 
     cropCtx.fillStyle = '#000';
-    cropCtx.fillRect(0, 0, CROP_SIZE, CROP_SIZE);
-    cropCtx.drawImage(source, sx, sy, side, side, 0, 0, CROP_SIZE, CROP_SIZE);
+    cropCtx.fillRect(0, 0, HEAD_CROP_SIZE, HEAD_CROP_SIZE);
+    cropCtx.drawImage(source, sx, sy, side, side, 0, 0, HEAD_CROP_SIZE, HEAD_CROP_SIZE);
     const r = models.cropFace.detect(cropCanvas);
     if (!r.faceLandmarks.length) continue;
 

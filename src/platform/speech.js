@@ -1,6 +1,8 @@
 // Text-to-speech with the phone's own default voice (the one the user chose in
 // their system settings, with their speed and pitch). Works offline.
 
+import { SPEECH_BASE_MS, SPEECH_MS_PER_WORD, ANDROID_SPEAK_DELAY_MS, LISTEN_START_TONE_HZ } from '../constants.js';
+
 const synth = window.speechSynthesis;
 
 /** Must be called from a tap on iOS, or later speech is blocked. */
@@ -17,7 +19,7 @@ export function unlockSpeech() {
 // estimated from the text length, whichever comes first.
 let speakingUntil = 0;
 let lastUtterance = null;
-const estimateMs = (text) => 1500 + text.split(/\s+/).length * 450;
+const estimateMs = (text) => SPEECH_BASE_MS + text.split(/\s+/).length * SPEECH_MS_PER_WORD;
 
 export function speak(text, { interrupt = true } = {}) {
   if (interrupt) synth.cancel();
@@ -32,7 +34,7 @@ export function speak(text, { interrupt = true } = {}) {
   speakingUntil = start + estimateMs(text);
   lastUtterance = u;
   // Chrome on Android can drop an utterance spoken in the same tick as cancel().
-  if (interrupt) setTimeout(() => synth.speak(u), 60);
+  if (interrupt) setTimeout(() => synth.speak(u), ANDROID_SPEAK_DELAY_MS);
   else synth.speak(u);
 }
 
@@ -48,7 +50,7 @@ export function unlockAudio() {
   audioCtx ??= new (window.AudioContext || window.webkitAudioContext)();
   audioCtx.resume?.();
 }
-export function beep(freq = 880, ms = 120) {
+export function beep(freq = LISTEN_START_TONE_HZ, ms = 120) {
   if (!audioCtx) return;
   const osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
   osc.frequency.value = freq;

@@ -1,13 +1,14 @@
 // Keeps a stable identity for each person across frames, so we know *who*
 // changed expression, and when someone appears or leaves.
 // Pure logic, no browser APIs.
+import { TRACK_CONFIRM_MS, TRACK_LOST_MS, TRACK_GRACE_MS } from '../constants.js';
 
 let nextId = 1;
 
 // confirmMs: how long someone must be seen before they count as a person.
 // graceMs: a not-yet-confirmed face may drop out for this long (detector flicker,
 //          common for distant faces) without losing its progress.
-export function createTracker({ confirmMs = 400, lostMs = 1200, graceMs = 300 } = {}) {
+export function createTracker({ confirmMs = TRACK_CONFIRM_MS, lostMs = TRACK_LOST_MS, graceMs = TRACK_GRACE_MS } = {}) {
   let tracks = [];
 
   /**

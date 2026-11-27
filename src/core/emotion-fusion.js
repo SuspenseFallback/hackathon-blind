@@ -1,22 +1,10 @@
 // Combines the emotion classifier with MediaPipe blendshapes, smooths over
 // time, and turns it into a short, hedged phrase. Pure logic.
 
-// How sure we must be before naming each emotion. The classifier over-reads
-// negative emotions on resting webcam faces, and some words are alarming to
-// hear (e.g. "disgusted"), so those need much stronger evidence.
-// If the top emotion misses its bar, the next one that passes is used, else neutral.
-export const MIN_CONFIDENCE = {
-  happiness: 0.15,
-  surprise: 0.3,
-  sadness: 0.45,
-  fear: 0.45,
-  anger: 0.5,
-  contempt: 0.5,
-  disgust: 0.65,
-};
+import { MIN_CONFIDENCE, EMOTION_SMOOTHING, EMOTION_HOLD_MS } from '../constants.js';
 
 /** Blend new classifier probabilities into the person's running average. */
-export function smoothProbs(state, probs, alpha = 0.45) {
+export function smoothProbs(state, probs, alpha = EMOTION_SMOOTHING) {
   if (!state.probs) state.probs = { ...probs };
   else for (const k in probs) state.probs[k] = state.probs[k] * (1 - alpha) + probs[k] * alpha;
   return state.probs;
@@ -100,7 +88,7 @@ const out = (key, phrase, label, confidence) => ({ key, phrase, label, confidenc
  * Only switch to a new expression once it has held for `holdMs`.
  * Returns the stable emotion for this person.
  */
-export function stabilize(state, emo, now, holdMs = 1200) {
+export function stabilize(state, emo, now, holdMs = EMOTION_HOLD_MS) {
   if (!state.stable || emo.key === state.stable.key) {
     state.stable = emo; // first reading, or same category (refresh phrase/confidence)
     state.candidate = null;

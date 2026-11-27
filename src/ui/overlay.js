@@ -1,10 +1,5 @@
 // Draws face boxes and labels on a canvas laid over the <video>,
 // matching the video's `object-fit: cover` crop.
-export const EMOTION_COLORS = {
-  happy: '#4ade80', excited: '#22d3ee', surprised: '#facc15', neutral: '#cbd5e1',
-  sad: '#60a5fa', angry: '#f87171', unimpressed: '#fb923c', displeased: '#fb923c', worried: '#c084fc',
-};
-
 export function createOverlay(canvas, video) {
   const ctx = canvas.getContext('2d');
 

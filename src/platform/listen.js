@@ -1,5 +1,7 @@
 // Speech-to-text for voice questions (Web Speech API).
 // Chrome on Android sends audio to Google for recognition, so this needs internet there.
+import { LISTEN_MAX_MS } from '../constants.js';
+
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 
 export const canListen = Boolean(SR);
@@ -13,7 +15,7 @@ let active = null;
  * Android's recognizer doesn't always fire its "end" event, so we don't wait for
  * it: we finish on the first result, and a hard time limit finishes it otherwise.
  */
-export function listenOnce({ lang = navigator.language || 'en-US', maxMs = 8000 } = {}) {
+export function listenOnce({ lang = navigator.language || 'en-US', maxMs = LISTEN_MAX_MS } = {}) {
   // A previous recognizer that never finished would block the microphone.
   if (active) {
     try { active.abort(); } catch {}
