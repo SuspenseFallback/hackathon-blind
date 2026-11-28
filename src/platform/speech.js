@@ -5,6 +5,11 @@ import { SPEECH_BASE_MS, SPEECH_MS_PER_WORD, ANDROID_SPEAK_DELAY_MS, LISTEN_STAR
 
 const synth = window.speechSynthesis;
 
+// iPhone/iPad (iPadOS reports itself as a Mac, but has a touch screen).
+const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+/** Speed of the device's own voice. Apple's voice sounds faster than Android's at the same rate. */
+const RATE = IS_IOS ? VOICE.iphoneRate : VOICE.rate;
+
 /** Must be called from a tap on iOS, or later speech is blocked. */
 export function unlockSpeech() {
   const u = new SpeechSynthesisUtterance(' ');
@@ -20,7 +25,7 @@ export function unlockSpeech() {
 let speakingUntil = 0;
 let lastUtterance = null;
 let delayedSpeak = null; // the short Android delay below; cancelled by stopSpeaking()
-const estimateMs = (text) => SPEECH_BASE_MS + (text.split(/\s+/).length * SPEECH_MS_PER_WORD) / VOICE.rate;
+const estimateMs = (text) => SPEECH_BASE_MS + (text.split(/\s+/).length * SPEECH_MS_PER_WORD) / RATE;
 
 export function speak(text, { interrupt = true } = {}) {
   if (interrupt) synth.cancel();
@@ -28,7 +33,7 @@ export function speak(text, { interrupt = true } = {}) {
   else if (synth.pending && !synth.speaking) synth.cancel();
 
   const u = new SpeechSynthesisUtterance(text);
-  u.rate = VOICE.rate; // the phone's own voice, just faster
+  u.rate = RATE; // the phone's own voice, just faster
   u.onend = u.onerror = () => {
     if (lastUtterance === u) speakingUntil = 0;
   };

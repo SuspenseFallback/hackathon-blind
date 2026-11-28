@@ -114,6 +114,10 @@ const online = createOnlineDescriber();
 const cartesiaTts = createCartesiaTts({ playbackRate: VOICE.rate });
 const cartesiaWasEnabled = localStorage.getItem('tts-provider') === 'cartesia';
 let cartesiaEnabled = false;
+// Cartesia failures in a row. One failed sentence (a network blip, blocked audio) is
+// just said with the device voice; only CARTESIA_MAX_FAILURES in a row switch it off.
+let cartesiaFailures = 0;
+const CARTESIA_MAX_FAILURES = 3;
 cartesiaToggle.checked = false;
 cartesiaTts.checkAvailability().then((available) => {
   cartesiaToggle.disabled = !available;
@@ -128,12 +132,12 @@ cartesiaTts.checkAvailability().then((available) => {
 });
 
 cartesiaToggle.addEventListener('change', () => {
-  cartesiaEnabled = cartesiaToggle.checked;
-  localStorage.setItem('tts-provider', cartesiaEnabled ? 'cartesia' : 'device');
   stopAllSpeech();
-  const message = cartesiaEnabled ? 'Cartesia voice enabled.' : 'Device voice enabled.';
-  setCaption(message, 'offline');
-  speak(message, { interrupt: true });
+  cartesiaTts.unlock(); // inside the tap, so iPhone allows Cartesia audio from now on
+  cartesiaEnabled = cartesiaToggle.checked;
+  cartesiaFailures = 0;
+  localStorage.setItem('tts-provider', cartesiaEnabled ? 'cartesia' : 'device');
+  say(cartesiaEnabled ? 'Cartesia voice enabled.' : 'Device voice enabled.', { interrupt: true });
 });
 
 function isSpeaking() {
@@ -188,6 +192,7 @@ startScreen.addEventListener('click', async () => {
   if (!vision) return;
   unlockSpeech(); // must happen inside the tap
   unlockAudio();
+  cartesiaTts.unlock(); // iPhone: lets Cartesia audio play later, outside a tap
   vibrate(60);
   try {
     await startCamera(video);
@@ -398,16 +403,22 @@ function say(text, { interrupt = false, source = 'offline' } = {}) {
     return true; // said (speak() itself returns nothing; callers rely on true/false here)
   }
   if (interrupt) stopSpeaking();
-  cartesiaTts.speak(text, { interrupt }).catch((error) => {
-    if (error.name === 'AbortError' || !cartesiaEnabled || listening) return;
-    console.error('Cartesia TTS failed; falling back to the device voice', error);
-    cartesiaEnabled = false;
-    cartesiaToggle.checked = false;
-    localStorage.setItem('tts-provider', 'device');
-    const notice = 'Cartesia is unavailable, so I will use the device voice.';
-    setCaption(`${notice} ${text}`, source);
-    speak(`${notice} ${text}`, { interrupt });
-  });
+  cartesiaTts.speak(text, { interrupt }).then(
+    () => { cartesiaFailures = 0; },
+    (error) => {
+      if (error.name === 'AbortError' || !cartesiaEnabled || listening) return;
+      cartesiaFailures++;
+      console.warn(`Cartesia TTS failed (${cartesiaFailures} in a row); saying this with the device voice`, error);
+      if (cartesiaFailures < CARTESIA_MAX_FAILURES) return speak(text, { interrupt: false });
+      // Keeps failing: switch to the device voice for this session, and say so once.
+      // The saved choice stays Cartesia, so it's tried again next time the app opens.
+      cartesiaEnabled = false;
+      cartesiaToggle.checked = false;
+      const notice = 'Cartesia is unavailable, so I will use the device voice.';
+      setCaption(`${notice} ${text}`, source);
+      speak(`${notice} ${text}`, { interrupt: false });
+    },
+  );
   return true;
 }
 

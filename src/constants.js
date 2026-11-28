@@ -25,6 +25,7 @@ export const FEATURES = {
 export const VOICE = {
   varied: true, // ? vary the wording so repeated announcements don't sound canned
   rate: 1.3, // ? speaking speed for both voices (1 = normal; 1.3 = 30% faster). Cartesia keeps its natural pitch.
+  iphoneRate: 1.1, // ? the iPhone/iPad's own voice is already quicker at the same setting, so it gets a gentler speed-up
   concise: true, // ? short automatic announcements ("Person A left.") so news isn't queued behind long sentences. Tap summaries stay detailed.
 };
 
