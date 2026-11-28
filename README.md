@@ -66,6 +66,7 @@ built-in voice.
 ## Feature switches
 `src/constants.js` holds every setting (feature switches, timings, limits), each with a short explanation. Feature switches:
 - `voiceQuestions`: hold the screen (or press Q) and ask about expressions or thumbs-up/down.
+  The camera freezes while listening and stays paused until the answer finishes speaking.
   Gemini answers from the frame; offline, an on-device answer (`core/offline-answer.js`).
 
 

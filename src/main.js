@@ -1,7 +1,7 @@
 // * imports
 
 import { answerOffline } from './core/offline-answer.js';
-import { keepScreenOn, startCamera } from './platform/camera.js';
+import { keepScreenOn, pauseCamera, startCamera } from './platform/camera.js';
 import { createCartesiaTts } from './platform/cartesia.js';
 import { createEmotionModel } from './platform/emotion.js';
 import { createFaceIdModel } from './platform/face-id.js';
@@ -28,7 +28,7 @@ import {
   FACE_ID_MARGIN, FACE_ID_MATCH_THRESHOLD, FACE_ID_MAX_SAMPLES, FACE_ID_SAMPLE_INTERVAL_MS, FACE_ID_WAIT_MS,
   BODY_EVERY_N_FRAMES, IDLE_BODY_EVERY_N_FRAMES, EMOTION_REFRESH_MS, EMOTION_CHANGE_THRESHOLD,
   QUESTION_TIMEOUT_MS,
-  SUMMARY_TIMEOUT_MS, VOICE,
+  SPEECH_BASE_MS, SPEECH_MS_PER_WORD, SUMMARY_TIMEOUT_MS, VOICE,
 } from './constants.js';
 
 
@@ -221,6 +221,10 @@ let visible = [];
 let onlinePending = false;
 let listening = false;
 let listeningSince = 0;
+let questionInProgress = false;
+let questionCameraPaused = false;
+let questionFrame = null;
+let resumeQuestionCamera = null;
 
 // * 3a: Pause logic.
 
@@ -272,8 +276,34 @@ async function ask() {
   const useWebSpeech = canListen && !webSpeechBroken;
   if (!useWebSpeech && !canRecord) return say("Voice questions aren't supported in this browser.", { interrupt: true });
   // Safety net: if a previous listen somehow never finished, don't block forever.
-  if (listening && performance.now() - listeningSince < 12000) return;
+  if (questionInProgress || (listening && performance.now() - listeningSince < 12000)) return;
   stopAllSpeech(); // don't let it hear itself
+  const people = peopleForOnline();
+  questionFrame = video.videoWidth ? captureLabeledFrame(video, people) : null;
+  resumeQuestionCamera = pauseCamera(video);
+  questionCameraPaused = true;
+  questionInProgress = true;
+  updateStatus(performance.now(), true);
+  try {
+    await listenForQuestion(useWebSpeech);
+  } finally {
+    listening = false;
+    const resume = resumeQuestionCamera;
+    resumeQuestionCamera = null;
+    try {
+      await resume?.();
+    } catch (error) {
+      console.error('Could not resume camera after the question', error);
+      setCaption('Could not resume the camera. Please restart it.', 'offline');
+    }
+    questionCameraPaused = false;
+    questionInProgress = false;
+    questionFrame = null;
+    updateStatus(performance.now(), true);
+  }
+}
+
+async function listenForQuestion(useWebSpeech) {
   listening = true;
   vibrate(50);
   beep(LISTEN_START_TONE_HZ);
@@ -304,15 +334,17 @@ async function ask() {
   beep(LISTEN_END_TONE_HZ, 90);
   if (error) console.warn('Voice question error:', error);
   if (error === 'not-allowed') {
-    return say("I can't use the microphone. Please allow microphone access for this page.", { interrupt: true });
+    return await sayAndWait("I can't use the microphone. Please allow microphone access for this page.", { interrupt: true });
   }
-  if (error === 'no-microphone') return say("I can't find a microphone.", { interrupt: true });
-  if (error === 'network') return say('Voice questions need an internet connection.', { interrupt: true });
-  if (audio) return answerSpokenAudio(audio);
-  if (!question) return say("I didn't catch that. Hold the screen and try again.", { interrupt: true });
+  if (error === 'no-microphone') return await sayAndWait("I can't find a microphone.", { interrupt: true });
+  if (error === 'network') return await sayAndWait('Voice questions need an internet connection.', { interrupt: true });
+  if (audio) return await answerSpokenAudio(audio);
+  if (!question) return await sayAndWait("I didn't catch that. Hold the screen and try again.", { interrupt: true });
   setCaption(`“${question}”`);
   // On-device answer first; Gemini upgrades it when online.
-  speakSmart(answerOffline(question, visible), 'question', { interrupt: true, question });
+  await speakSmart(answerOffline(question, visible), 'question', {
+    interrupt: true, question, frameImage: questionFrame, waitUntilSpoken: true,
+  });
 }
 
 /** A recorded question: Gemini hears the audio and answers from the camera frame in one call. */
@@ -324,7 +356,7 @@ async function answerSpokenAudio(audio) {
   try {
     const people = peopleForOnline();
     res = await online.describe(
-      { kind: 'question', audio, draft: summarize(visible), people: withoutBoxes(people), image: captureLabeledFrame(video, people) },
+      { kind: 'question', audio, draft: summarize(visible), people: withoutBoxes(people), image: questionFrame || captureLabeledFrame(video, people) },
       QUESTION_TIMEOUT_MS + 2000, // audio takes a little longer to process
       { force: true, full: true }
     );
@@ -334,9 +366,9 @@ async function answerSpokenAudio(audio) {
     onlinePending = false;
   }
   if (paused) return;
-  if (!res?.text) return say("Sorry, I couldn't answer that right now.", { interrupt: true });
-  say(res.text, { interrupt: true, source: 'online' });
+  if (!res?.text) return await sayAndWait("Sorry, I couldn't answer that right now.", { interrupt: true });
   if (res.heard && !/unclear/i.test(res.heard)) setCaption(`“${res.heard}” — ${res.text}`);
+  await sayAndWait(res.text, { interrupt: true, source: 'online' });
 }
 
 
@@ -379,6 +411,25 @@ function say(text, { interrupt = false, source = 'offline' } = {}) {
   return true;
 }
 
+function sayAndWait(text, options) {
+  if (!say(text, options)) return Promise.resolve();
+  return waitForSpeech(text);
+}
+
+function waitForSpeech(text) {
+  return new Promise((resolve) => {
+    const deadline = performance.now() + Math.min(
+      60000,
+      SPEECH_BASE_MS + (text.split(/\s+/).length * SPEECH_MS_PER_WORD) / VOICE.rate + 10000,
+    );
+    const check = () => {
+      if (!isSpeaking() || performance.now() >= deadline) return resolve();
+      setTimeout(check, 100);
+    };
+    check();
+  });
+}
+
 /** What Gemini gets about each person (plus the box, used to draw labels on the frame). */
 function peopleForOnline() {
   return visible.map((t) => ({
@@ -398,7 +449,7 @@ const TIMEOUTS = { summary: SUMMARY_TIMEOUT_MS, question: QUESTION_TIMEOUT_MS, i
  * If Gemini is slower than the timeout, or fails, the draft is spoken instead.
  * kind: 'intro' | 'summary' | 'question'
  */
-async function speakSmart(draft, kind, { interrupt = false, focus, question, track } = {}) {
+async function speakSmart(draft, kind, { interrupt = false, focus, question, track, frameImage, waitUntilSpoken = false } = {}) {
   const userAsked = kind === 'summary' || kind === 'question';
   // If a new-person intro gets blocked (the user started asking a question while it
   // was waiting on Gemini), hand it back to the announcer so it's said later.
@@ -406,7 +457,10 @@ async function speakSmart(draft, kind, { interrupt = false, focus, question, tra
     if (!said && kind === 'intro' && track?.state.ann) track.state.ann.introduced = false;
   };
   if (!online.usable() || (online.state.busy && !userAsked) || !video.videoWidth) {
-    return requeueIfBlocked(say(draft, { interrupt }));
+    const said = say(draft, { interrupt });
+    requeueIfBlocked(said);
+    if (waitUntilSpoken && said) await waitForSpeech(draft);
+    return;
   }
   onlinePending = true;
   if (kind === 'summary') setCaption('Looking…');
@@ -414,7 +468,7 @@ async function speakSmart(draft, kind, { interrupt = false, focus, question, tra
   let text = null;
   try {
     const people = peopleForOnline();
-    const image = captureLabeledFrame(video, people);
+    const image = frameImage || captureLabeledFrame(video, people);
     text = await online.describe(
       { kind, draft, focus, question, people: withoutBoxes(people), image },
       TIMEOUTS[kind],
@@ -426,7 +480,10 @@ async function speakSmart(draft, kind, { interrupt = false, focus, question, tra
     onlinePending = false; // always reset, or announcements would stop for good
   }
   if (paused) return;
-  requeueIfBlocked(say(text ?? draft, { interrupt, source: text ? 'online' : 'offline' }));
+  const spokenText = text ?? draft;
+  const said = say(spokenText, { interrupt, source: text ? 'online' : 'offline' });
+  requeueIfBlocked(said);
+  if (waitUntilSpoken && said) await waitForSpeech(spokenText);
 }
 
 /** Time that stands still while paused. */
@@ -438,7 +495,7 @@ const perf = { frames: 0, windowStart: performance.now(), faceMs: 0, emoMs: 0 };
 
 function loop(frameTime) {
   requestAnimationFrame(loop);
-  if (paused || frameTime - lastRun < 1000 / FACE_FPS || video.readyState < 2) return;
+  if (paused || questionCameraPaused || frameTime - lastRun < 1000 / FACE_FPS || video.readyState < 2) return;
   lastRun = frameTime;
   const now = clock();
   frameNo++;
@@ -566,7 +623,7 @@ function toOverlay(t) {
 
 /** live | paused | listening | thinking: drives the centre indicator and the dimmed video. */
 function syncState() {
-  const state = paused ? 'paused' : listening ? 'listening' : onlinePending ? 'thinking' : 'live';
+  const state = paused ? 'paused' : listening ? 'listening' : onlinePending || questionCameraPaused ? 'thinking' : 'live';
   if (liveScreen.dataset.state !== state) liveScreen.dataset.state = state;
 }
 
@@ -623,8 +680,9 @@ function updateStatus(frameTime, force = false) {
       : `${st.enabled ? '' : 'manual · '}${delegate}`;
     mode.dataset.online = isOnline;
     const live = $('st-live');
-    live.querySelector('.pill-text').textContent = paused ? 'Paused' : 'Live';
-    live.dataset.paused = paused;
+    const cameraStopped = paused || questionCameraPaused;
+    live.querySelector('.pill-text').textContent = cameraStopped ? 'Paused' : 'Live';
+    live.dataset.paused = cameraStopped;
     perf.frames = 0;
     perf.windowStart = frameTime;
   }
