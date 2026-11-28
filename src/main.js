@@ -451,7 +451,7 @@ function peopleForOnline() {
     label: t.state.person?.letter ?? '?',
     box: t.box,
     position: positionOf(t, visible),
-    emotion: t.state.emotion?.phrase,
+    emotion: t.state.view ? `face not visible (${VIEW_LABELS[t.state.view].toLowerCase()})` : t.state.emotion?.phrase,
     cues: Object.entries(t.state.cues || {}).filter(([k, on]) => on && CUE_LABELS[k]).map(([k]) => CUE_LABELS[k]),
   }));
 }
@@ -522,7 +522,8 @@ function loop(frameTime) {
   const { faces, poses, hands } = detectPeople(vision, video, t0, { refreshBodies: frameNo % bodyEvery === 0, hands: visible.length > 0 });
   perf.faceMs = perf.faceMs * 0.8 + (performance.now() - t0) * 0.2;
 
-  const detections = faces.map((f) => ({ box: boxFromLandmarks(f.landmarks), ...f }));
+  // Body-only heads (face turned away) come with their own box; faces get one from their landmarks.
+  const detections = faces.map((f) => ({ ...f, box: f.box ?? boxFromLandmarks(f.landmarks) }));
 
   const { visible: v, events } = tracker.update(detections, now);
   // A track ended. Only mark the person as gone if no other track on screen has their
@@ -537,9 +538,12 @@ function loop(frameTime) {
     const s = t.state;
     const pose = matchPose(t.box, poses);
     s.cues = updateCues(s, { hands: matchHands(pose, hands, poses) }, now);
+    // 'side' | 'away' | 'unclear' when only their body shows where they are (face not readable).
+    s.view = t.det.view ?? null;
     updateIdentity(t, now);
     const probs = s.probs || (emotionModel ? null : FALLBACK_PROBS);
-    if (probs) s.emotion = stabilize(s, describeEmotion(probs, t.det.blendshapes), now, EMOTION_HOLD_MS);
+    // No expression reading from a face we can't see; their last one is kept for when they turn back.
+    if (probs && !s.view) s.emotion = stabilize(s, describeEmotion(probs, t.det.blendshapes), now, EMOTION_HOLD_MS);
   }
 
   scheduleEmotion(now);
@@ -560,7 +564,7 @@ function updateIdentity(t, now) {
   // Fingerprint until we know who this is, plus a few extra views to learn their face.
   // After that, stop: more fingerprints wouldn't be used (this was ~30% of all model work).
   const needsFingerprint = !s.person || (s.fpTaken ?? 0) < FACE_ID_MAX_SAMPLES;
-  if (faceId && needsFingerprint && now - (s.faceIdAt ?? -Infinity) >= FACE_ID_SAMPLE_INTERVAL_MS && !faceId.busy) {
+  if (faceId && needsFingerprint && t.det.landmarks && now - (s.faceIdAt ?? -Infinity) >= FACE_ID_SAMPLE_INTERVAL_MS && !faceId.busy) {
     s.faceIdAt = now;
     faceId.embed(video, t.det.landmarks).then((r) => {
       if (!r) return; // busy, or not a good enough view this time
@@ -594,6 +598,7 @@ function scheduleEmotion(now) {
   if (!emotionModel || emotionModel.busy || !visible.length) return;
   const due = visible.filter((t) => {
     const s = t.state;
+    if (s.view) return false; // face not visible: nothing to read
     const since = now - (s.emoAt ?? -Infinity);
     if (since < EMOTION_MIN_INTERVAL_MS) return false;
     return !s.probs || since >= EMOTION_REFRESH_MS || faceChange(s.emoBlend, t.det.blendshapes) >= EMOTION_CHANGE_THRESHOLD;
@@ -625,13 +630,16 @@ function faceChange(a, b) {
 const CUE_ICONS = { thumbsUp: '👍', thumbsDown: '👎' };
 const activeCues = (t) => Object.entries(t.state.cues || {}).filter(([k, on]) => on && CUE_LABELS[k]).map(([k]) => k);
 
+const VIEW_LABELS = { side: 'Side view', away: 'Facing away', unclear: 'Face unclear' };
+
 function toOverlay(t) {
-  const emo = t.state.emotion;
+  const view = VIEW_LABELS[t.state.view];
+  const emo = view ? null : t.state.emotion;
   return {
     box: t.box,
     color: EMOTION_COLORS[emo?.key] || '#cbd5e1',
     letter: t.state.person?.letter ?? '?',
-    label: emo ? `${emo.label} ${Math.round(emo.confidence * 100)}%` : '…',
+    label: view ?? (emo ? `${emo.label} ${Math.round(emo.confidence * 100)}%` : '…'),
     sub: activeCues(t).map((k) => `${CUE_ICONS[k] ?? ''} ${CUE_LABELS[k]}`.trim()).join('  ·  '),
   };
 }
@@ -646,7 +654,7 @@ function syncState() {
 let peopleKey = null;
 function renderPeople() {
   const people = [...visible].sort((a, b) => a.box.x + a.box.w / 2 - (b.box.x + b.box.w / 2));
-  const key = people.map((t) => `${t.state.person?.letter}:${t.state.emotion?.key}:${activeCues(t).join(',')}`).join('|');
+  const key = people.map((t) => `${t.state.person?.letter}:${t.state.view ?? t.state.emotion?.key}:${activeCues(t).join(',')}`).join('|');
   if (key === peopleKey) return;
   peopleKey = key;
   if (!people.length) {
@@ -656,7 +664,8 @@ function renderPeople() {
     return peopleList.replaceChildren(li);
   }
   peopleList.replaceChildren(...people.map((t) => {
-    const emo = t.state.emotion;
+    const view = VIEW_LABELS[t.state.view];
+    const emo = view ? null : t.state.emotion;
     const li = document.createElement('li');
     li.className = 'person';
     li.style.setProperty('--c', EMOTION_COLORS[emo?.key] || '#cbd5e1');
@@ -664,7 +673,7 @@ function renderPeople() {
     li.innerHTML =
       `<span class="sr-only">Person ${letter}:</span><span class="person-letter" aria-hidden="true">${letter}</span>` +
       '<span class="person-emo"></span>';
-    li.querySelector('.person-emo').textContent = emo ? emo.label : 'Reading…';
+    li.querySelector('.person-emo').textContent = view ?? (emo ? emo.label : 'Reading…');
     for (const k of activeCues(t)) {
       const cue = document.createElement('span');
       cue.className = 'person-cue';

@@ -1,5 +1,6 @@
 import { timed } from './model-stats.js';
 import { FaceLandmarker, GestureRecognizer, PoseLandmarker, FilesetResolver } from '@mediapipe/tasks-vision';
+import { headFromPose } from '../core/body-head.js';
 import { MAX_FACES, DETECTION_CONFIDENCE, CROP_DETECTION_CONFIDENCE, HEAD_CROP_SIZE, POSE_LANDMARKS } from '../constants.js';
 
 // Everything is served from our own server (see scripts/setup-assets.mjs).
@@ -90,6 +91,7 @@ const cropCtx = cropCanvas.getContext('2d');
 let lastPoses = [];
 let lastHands = [];
 let lastCropFaces = [];
+let lastBodyHeads = [];
 
 export function detectPeople(models, source, timestamp, { refreshBodies = true, hands: wantHands = true } = {}) {
   const W = source.videoWidth || source.naturalWidth || source.width;
@@ -102,10 +104,10 @@ export function detectPeople(models, source, timestamp, { refreshBodies = true, 
     viaCrop: false,
   }));
   if (!refreshBodies) {
-    // Keep last frame's far-away faces unless the full-frame model now covers them.
-    for (const f of lastCropFaces) {
+    // Keep last frame's far-away faces and side-on heads unless the full-frame model now covers them.
+    for (const f of [...lastCropFaces, ...lastBodyHeads]) {
       if (faces.length >= MAX_FACES) break;
-      if (!faces.some((g) => pointNearFace(f.landmarks[1], g.landmarks))) faces.push(f);
+      if (!faces.some((g) => g.landmarks && pointNearFace(headPoint(f), g.landmarks))) faces.push(f);
     }
     return { faces, poses: lastPoses, hands: lastHands };
   }
@@ -117,11 +119,12 @@ export function detectPeople(models, source, timestamp, { refreshBodies = true, 
   lastPoses = poses;
   lastHands = hands;
   lastCropFaces = [];
+  lastBodyHeads = [];
 
   for (const pose of poses) {
     if (faces.length >= MAX_FACES) break;
     const nose = pose[NOSE];
-    if (!nose || faces.some((f) => pointNearFace(nose, f.landmarks))) continue;
+    if (!nose || faces.some((f) => f.landmarks && pointNearFace(nose, f.landmarks))) continue;
 
     // Crop size from shoulder width (or ear distance if shoulders are hidden).
     const shW = Math.abs(pose[L_SH].x - pose[R_SH].x) * W;
@@ -133,7 +136,16 @@ export function detectPeople(models, source, timestamp, { refreshBodies = true, 
     cropCtx.fillRect(0, 0, HEAD_CROP_SIZE, HEAD_CROP_SIZE);
     cropCtx.drawImage(source, sx, sy, side, side, 0, 0, HEAD_CROP_SIZE, HEAD_CROP_SIZE);
     const r = timed('face (head crop)', () => models.cropFace.detect(cropCanvas));
-    if (!r.faceLandmarks.length) continue;
+    if (!r.faceLandmarks.length) {
+      // No readable face (turned to the side, facing away, or too far): the body still
+      // shows where their head is, so they still count as a person.
+      const head = headFromPose(pose);
+      if (head) {
+        faces.push(head);
+        lastBodyHeads.push(head);
+      }
+      continue;
+    }
 
     // Map crop coordinates back to full-frame normalized coordinates.
     const landmarks = r.faceLandmarks[0].map((p) => ({
@@ -147,6 +159,12 @@ export function detectPeople(models, source, timestamp, { refreshBodies = true, 
   }
 
   return { faces, poses, hands };
+}
+
+/** A point at the middle of a detected face or body-only head. */
+function headPoint(f) {
+  if (f.landmarks) return f.landmarks[1];
+  return { x: f.box.x + f.box.w / 2, y: f.box.y + f.box.h / 2 };
 }
 
 function pointNearFace(pt, landmarks) {
