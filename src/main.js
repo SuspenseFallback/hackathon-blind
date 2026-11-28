@@ -2,11 +2,11 @@
 
 import { answerOffline } from './core/offline-answer.js';
 import { keepScreenOn, startCamera } from './platform/camera.js';
+import { createCartesiaTts } from './platform/cartesia.js';
 import { createEmotionModel } from './platform/emotion.js';
 import { canListen, listenOnce } from './platform/listen.js';
 import { canRecord, recordQuestion } from './platform/recorder.js';
 import { beep, isSpeaking as isDeviceSpeaking, speak, stopSpeaking, unlockAudio, unlockSpeech, vibrate } from './platform/speech.js';
-import { createCartesiaTts } from './platform/cartesia.js';
 import { createVisionModels, detectPeople } from './platform/vision.js';
 
 import { createAnnouncer, positionOf, summarize } from './core/announcer.js';
@@ -338,14 +338,20 @@ async function toggleOnline() {
   updateStatus(performance.now(), true);
 }
 
-/** source: 'online' (Gemini) | 'offline' (on-device), shown as a badge on the caption. */
+/**
+ * source: 'online' (Gemini) | 'offline' (on-device), shown as a badge on the caption.
+ * Returns false if nothing was said: while the user is asking a question, listening
+ * has priority over every message (no talking over them, and the mic mustn't hear us).
+ */
 function say(text, { interrupt = false, source = 'offline' } = {}) {
-  setCaption(text, source);
+  if (listening) return false;
+  caption.textContent = text;
+  caption.dataset.source = source;
   announcer.markSpoken(clock());
   if (!cartesiaEnabled) return speak(text, { interrupt });
   if (interrupt) stopSpeaking();
   cartesiaTts.speak(text, { interrupt }).catch((error) => {
-    if (error.name === 'AbortError' || !cartesiaEnabled) return;
+    if (error.name === 'AbortError' || !cartesiaEnabled || listening) return;
     console.error('Cartesia TTS failed; falling back to the device voice', error);
     cartesiaEnabled = false;
     cartesiaToggle.checked = false;
@@ -354,6 +360,7 @@ function say(text, { interrupt = false, source = 'offline' } = {}) {
     setCaption(`${notice} ${text}`, source);
     speak(`${notice} ${text}`, { interrupt });
   });
+  return true;
 }
 
 /** What Gemini gets about each person (plus the box, used to draw labels on the frame). */
@@ -375,10 +382,15 @@ const TIMEOUTS = { summary: SUMMARY_TIMEOUT_MS, question: QUESTION_TIMEOUT_MS, i
  * If Gemini is slower than the timeout, or fails, the draft is spoken instead.
  * kind: 'intro' | 'summary' | 'question'
  */
-async function speakSmart(draft, kind, { interrupt = false, focus, question } = {}) {
+async function speakSmart(draft, kind, { interrupt = false, focus, question, track } = {}) {
   const userAsked = kind === 'summary' || kind === 'question';
+  // If a new-person intro gets blocked (the user started asking a question while it
+  // was waiting on Gemini), hand it back to the announcer so it's said later.
+  const requeueIfBlocked = (said) => {
+    if (!said && kind === 'intro' && track?.state.ann) track.state.ann.introduced = false;
+  };
   if (!online.usable() || (online.state.busy && !userAsked) || !video.videoWidth) {
-    return say(draft, { interrupt });
+    return requeueIfBlocked(say(draft, { interrupt }));
   }
   onlinePending = true;
   if (kind === 'summary') setCaption('Looking…');
@@ -398,7 +410,7 @@ async function speakSmart(draft, kind, { interrupt = false, focus, question } = 
     onlinePending = false; // always reset, or announcements would stop for good
   }
   if (paused) return;
-  say(text ?? draft, { interrupt, source: text ? 'online' : 'offline' });
+  requeueIfBlocked(say(text ?? draft, { interrupt, source: text ? 'online' : 'offline' }));
 }
 
 /** Time that stands still while paused. */
@@ -438,7 +450,7 @@ function loop(frameTime) {
 
   const text = announcer.tick(visible, events, now, { speaking: isSpeaking() || onlinePending || listening });
   if (text) {
-    if (announcer.lastKind === 'intro') speakSmart(text, 'intro', { focus: announcer.lastTrack?.state.person?.letter });
+    if (announcer.lastKind === 'intro') speakSmart(text, 'intro', { focus: announcer.lastTrack?.state.person?.letter, track: announcer.lastTrack });
     else say(text);
   }
   overlay.draw(visible.map(toOverlay));

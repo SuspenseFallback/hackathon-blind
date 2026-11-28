@@ -19,6 +19,7 @@ export function unlockSpeech() {
 // estimated from the text length, whichever comes first.
 let speakingUntil = 0;
 let lastUtterance = null;
+let delayedSpeak = null; // the short Android delay below; cancelled by stopSpeaking()
 const estimateMs = (text) => SPEECH_BASE_MS + text.split(/\s+/).length * SPEECH_MS_PER_WORD;
 
 export function speak(text, { interrupt = true } = {}) {
@@ -34,8 +35,13 @@ export function speak(text, { interrupt = true } = {}) {
   speakingUntil = start + estimateMs(text);
   lastUtterance = u;
   // Chrome on Android can drop an utterance spoken in the same tick as cancel().
-  if (interrupt) setTimeout(() => synth.speak(u), ANDROID_SPEAK_DELAY_MS);
-  else synth.speak(u);
+  if (interrupt) {
+    clearTimeout(delayedSpeak);
+    delayedSpeak = setTimeout(() => {
+      delayedSpeak = null;
+      synth.speak(u);
+    }, ANDROID_SPEAK_DELAY_MS);
+  } else synth.speak(u);
 }
 
 export function vibrate(pattern) {
@@ -62,6 +68,10 @@ export function beep(freq = LISTEN_START_TONE_HZ, ms = 120) {
 }
 
 export function stopSpeaking() {
+  // Also cancel a sentence still waiting out the Android delay, or it would start
+  // right after we stopped everything (e.g. talking over a voice question).
+  clearTimeout(delayedSpeak);
+  delayedSpeak = null;
   synth.cancel();
   speakingUntil = 0;
   lastUtterance = null;
