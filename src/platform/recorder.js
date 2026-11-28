@@ -11,15 +11,19 @@ export const canRecord = Boolean(navigator.mediaDevices?.getUserMedia && (window
 /**
  * Records until the speaker stops talking (silenceMs of quiet after speech),
  * or maxMs. Always settles: resolves { wav (base64) | null, heardSpeech, error }.
+ * audioContext: an already-unlocked context to record with (needed on iPhone, where a
+ * context created outside a tap stays suspended and records nothing). Left open after.
  */
-export async function recordQuestion({ maxMs = RECORD_MAX_MS, silenceMs = RECORD_SILENCE_MS, noSpeechMs = RECORD_NO_SPEECH_MS } = {}) {
+export async function recordQuestion({ maxMs = RECORD_MAX_MS, silenceMs = RECORD_SILENCE_MS, noSpeechMs = RECORD_NO_SPEECH_MS, audioContext = null } = {}) {
   let stream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } });
   } catch (e) {
     return { wav: null, heardSpeech: false, error: e.name === 'NotAllowedError' ? 'not-allowed' : 'no-microphone' };
   }
-  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const ownContext = !audioContext;
+  const ctx = audioContext ?? new (window.AudioContext || window.webkitAudioContext)();
+  try { await ctx.resume?.(); } catch {} // a suspended context would record silence
   const source = ctx.createMediaStreamSource(stream);
   // ScriptProcessor is old but works everywhere (Chrome, Safari, Firefox).
   const proc = ctx.createScriptProcessor(4096, 1, 1);
@@ -35,7 +39,7 @@ export async function recordQuestion({ maxMs = RECORD_MAX_MS, silenceMs = RECORD
       proc.disconnect();
       source.disconnect();
       stream.getTracks().forEach((t) => t.stop()); // release the microphone
-      ctx.close();
+      if (ownContext) ctx.close();
       if (!heardSpeech) return resolve({ wav: null, heardSpeech: false, error: null });
       resolve({ wav: encodeWav(downsample(concat(chunks), ctx.sampleRate, RECORD_SAMPLE_RATE), RECORD_SAMPLE_RATE), heardSpeech, error: null });
     };

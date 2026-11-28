@@ -6,7 +6,7 @@ import { SPEECH_BASE_MS, SPEECH_MS_PER_WORD, ANDROID_SPEAK_DELAY_MS, LISTEN_STAR
 const synth = window.speechSynthesis;
 
 // iPhone/iPad (iPadOS reports itself as a Mac, but has a touch screen).
-const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+export const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 /** Speed of the device's own voice. Apple's voice sounds faster than Android's at the same rate. */
 const RATE = IS_IOS ? VOICE.iphoneRate : VOICE.rate;
 
@@ -61,6 +61,14 @@ let audioCtx = null;
 export function unlockAudio() {
   audioCtx ??= new (window.AudioContext || window.webkitAudioContext)();
   audioCtx.resume?.();
+}
+/**
+ * The app's one audio context, unlocked by the start tap. iPhone keeps a context
+ * made outside a tap switched off ("suspended"), so the microphone recorder uses this one.
+ */
+export function getAudioContext() {
+  if (audioCtx?.state === 'suspended') audioCtx.resume?.();
+  return audioCtx;
 }
 export function beep(freq = LISTEN_START_TONE_HZ, ms = 120) {
   if (!audioCtx) return;

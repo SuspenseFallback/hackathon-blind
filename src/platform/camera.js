@@ -36,11 +36,31 @@ export function pauseCamera(video, still = null) {
     resumed = true;
     tracks.forEach((track, i) => { track.enabled = enabled[i]; });
     try {
-      await video.play();
+      // iPhone: using the microphone (speech recognition or recording) can mute or
+      // stop the camera's stream. If it doesn't come back by itself, reopen the camera.
+      if (await cameraInterrupted(tracks)) {
+        tracks.forEach((track) => track.stop());
+        await startCamera(video);
+      } else {
+        await video.play();
+      }
     } finally {
       hideStillOnNextFrame(video, still);
     }
   };
+}
+
+/** True if a camera track has ended, or is muted and doesn't unmute within waitMs. */
+async function cameraInterrupted(tracks, waitMs = 700) {
+  if (tracks.some((track) => track.readyState === 'ended')) return true;
+  const muted = tracks.filter((track) => track.muted);
+  if (!muted.length) return false;
+  await new Promise((resolve) => {
+    const timer = setTimeout(resolve, waitMs);
+    const check = () => { if (!muted.some((t) => t.muted)) { clearTimeout(timer); resolve(); } };
+    muted.forEach((track) => track.addEventListener?.('unmute', check, { once: true }));
+  });
+  return tracks.some((track) => track.muted || track.readyState === 'ended');
 }
 
 function showStill(video, still) {
@@ -59,9 +79,10 @@ function hideStillOnNextFrame(video, still) {
   if (!still || still.hidden) return;
   const hide = () => { still.hidden = true; };
   if (video.requestVideoFrameCallback) {
-    video.requestVideoFrameCallback(hide);
-    setTimeout(hide, 1500); // never leave the still up if no new frame comes
-  } else hide();
+    // Wait for the second new frame: the first one after a camera restart can be black.
+    video.requestVideoFrameCallback(() => video.requestVideoFrameCallback(hide));
+    setTimeout(hide, 2000); // never leave the still up if no new frames come
+  } else setTimeout(hide, 300);
 }
 
 let wakeLock = null;
