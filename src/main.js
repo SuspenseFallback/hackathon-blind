@@ -287,7 +287,7 @@ async function ask() {
   stopAllSpeech(); // don't let it hear itself
   const people = peopleForOnline();
   questionFrame = video.videoWidth ? captureLabeledFrame(video, people) : null;
-  resumeQuestionCamera = pauseCamera(video);
+  resumeQuestionCamera = pauseCamera(video, $('freeze'));
   questionCameraPaused = true;
   questionInProgress = true;
   updateStatus(performance.now(), true);

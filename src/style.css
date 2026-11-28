@@ -208,7 +208,8 @@ svg { display: block; flex: none; }
 @keyframes fade-in { from { opacity: 0; } }
 
 #stage { position: absolute; inset: 0; overflow: hidden; background: #000; transition: filter .4s var(--ease); }
-#video, #overlay { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+#video, #freeze, #overlay { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+#freeze[hidden] { display: none; }
 /* Gradients top and bottom keep the HUD readable over any camera image. */
 .scrim {
   position: absolute; inset: 0; pointer-events: none;
