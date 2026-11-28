@@ -40,7 +40,30 @@ test('pauseCamera shows a still of the current frame, removed once the camera ha
   assert.equal(still.height, 480);
 
   await resume();
-  assert.equal(still.hidden, false, 'kept until a new camera frame arrives');
+  assert.equal(still.hidden, false, 'kept until new camera frames arrive');
+  onFrame();
+  assert.equal(still.hidden, false, 'the first frame after resuming can be black');
   onFrame();
   assert.equal(still.hidden, true);
+});
+
+test('pauseCamera reopens the camera if the microphone stopped its stream (iPhone)', async () => {
+  const oldTrack = { enabled: true, readyState: 'live', muted: false, stopped: false, stop() { this.stopped = true; } };
+  const newStream = { getVideoTracks: () => [] };
+  const calls = [];
+  const realWindow = globalThis.window, realNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  globalThis.window = { isSecureContext: true };
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { mediaDevices: { getUserMedia: async () => { calls.push('getUserMedia'); return newStream; } } } });
+  try {
+    const video = { srcObject: { getVideoTracks: () => [oldTrack] }, pause() {}, play: async () => calls.push('play') };
+    const resume = pauseCamera(video);
+    oldTrack.readyState = 'ended'; // the microphone took over and the camera stream stopped
+    await resume();
+    assert.equal(oldTrack.stopped, true);
+    assert.equal(video.srcObject, newStream);
+    assert.deepEqual(calls, ['getUserMedia', 'play']);
+  } finally {
+    globalThis.window = realWindow;
+    Object.defineProperty(globalThis, 'navigator', realNavigator);
+  }
 });

@@ -7,7 +7,7 @@ import { createEmotionModel } from './platform/emotion.js';
 import { createFaceIdModel } from './platform/face-id.js';
 import { canListen, listenOnce } from './platform/listen.js';
 import { canRecord, recordQuestion } from './platform/recorder.js';
-import { beep, isSpeaking as isDeviceSpeaking, speak, stopSpeaking, unlockAudio, unlockSpeech, vibrate } from './platform/speech.js';
+import { IS_IOS, beep, getAudioContext, isSpeaking as isDeviceSpeaking, speak, stopSpeaking, unlockAudio, unlockSpeech, vibrate } from './platform/speech.js';
 import { createVisionModels, detectPeople } from './platform/vision.js';
 
 import { createAnnouncer, positionOf, summarize } from './core/announcer.js';
@@ -280,7 +280,11 @@ let webSpeechBroken = false;
 
 async function ask() {
   if (paused) return say(resumeHint(), { interrupt: true });
-  const useWebSpeech = canListen && !webSpeechBroken;
+  // iPhone: Safari's speech recognition grabs the microphone on its own, which can
+  // black out the camera and often hears nothing. When online, record the question
+  // ourselves (Gemini understands the audio); offline, it's the only option left.
+  const preferRecording = IS_IOS && canRecord && online.usable();
+  const useWebSpeech = canListen && !webSpeechBroken && !preferRecording;
   if (!useWebSpeech && !canRecord) return say("Voice questions aren't supported in this browser.", { interrupt: true });
   // Safety net: if a previous listen somehow never finished, don't block forever.
   if (questionInProgress || (listening && performance.now() - listeningSince < 12000)) return;
@@ -326,11 +330,11 @@ async function listenForQuestion(useWebSpeech) {
         console.info(`Browser speech recognition failed (${error}); switching to recorded questions via Gemini.`);
         webSpeechBroken = true;
         error = null;
-        if (canRecord && online.usable()) ({ wav: audio, error } = await recordQuestion());
+        if (canRecord && online.usable()) ({ wav: audio, error } = await recordQuestion({ audioContext: getAudioContext() }));
         else error = 'network';
       }
     } else if (online.usable()) {
-      ({ wav: audio, error } = await recordQuestion());
+      ({ wav: audio, error } = await recordQuestion({ audioContext: getAudioContext() }));
     } else {
       error = 'network'; // recorded questions are answered by Gemini, which needs internet
     }
