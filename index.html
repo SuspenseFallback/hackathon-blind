@@ -2,36 +2,118 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no" />
-    <meta name="theme-color" content="#0b0d12" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#07080c" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="description" content="Vibe Check describes the facial expressions and thumbs-up gestures of the people around you, out loud." />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%238ab4ff'/%3E%3Cstop offset='1' stop-color='%23c69bff'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='%2307080c'/%3E%3Ccircle cx='32' cy='32' r='20' fill='none' stroke='url(%23g)' stroke-width='5'/%3E%3Ccircle cx='25' cy='28' r='3' fill='%23f5f7fb'/%3E%3Ccircle cx='39' cy='28' r='3' fill='%23f5f7fb'/%3E%3Cpath d='M23 37q9 8 18 0' fill='none' stroke='%23f5f7fb' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E" />
     <title>Vibe Check</title>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
-    <!-- Start screen: the entire screen is one big button -->
-    <button id="start-screen" class="screen" aria-label="Tap anywhere to start describing the people around you">
-      <div class="start-icon" aria-hidden="true">◉</div>
-      <h1>Tap anywhere to start</h1>
-      <p id="start-status" aria-live="polite">Loading models…</p>
+    <!-- Start screen: the entire screen is one big button. Its accessible name is set
+         from main.js (loading / ready); the visible status is its description. -->
+    <button id="start-screen" class="screen" data-state="loading" aria-label="Vibe Check is loading. Please wait." aria-describedby="start-status" disabled>
+      <span class="aurora" aria-hidden="true"></span>
+
+      <span class="brand" aria-hidden="true">
+        <svg class="brand-mark" viewBox="0 0 32 32" width="28" height="28">
+          <circle cx="16" cy="16" r="11" fill="none" stroke="url(#brand-grad)" stroke-width="3" />
+          <circle cx="12.3" cy="14" r="1.6" fill="currentColor" />
+          <circle cx="19.7" cy="14" r="1.6" fill="currentColor" />
+          <path d="M11.5 18.6q4.5 4 9 0" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" />
+          <defs>
+            <linearGradient id="brand-grad" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stop-color="#8ab4ff" /><stop offset="1" stop-color="#c69bff" />
+            </linearGradient>
+          </defs>
+        </svg>
+        <span class="brand-name">Vibe Check</span>
+      </span>
+
+      <span class="hero" aria-hidden="true">
+        <span class="orb">
+          <span class="orb-wave"></span>
+          <span class="orb-wave"></span>
+          <span class="orb-wave"></span>
+          <span class="orb-spinner"></span>
+          <span class="orb-core">
+            <svg viewBox="0 0 48 48" width="56" height="56">
+              <circle cx="17" cy="20" r="3" fill="currentColor" />
+              <circle cx="31" cy="20" r="3" fill="currentColor" />
+              <path d="M14 29q10 9 20 0" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" />
+            </svg>
+          </span>
+        </span>
+        <span class="hero-title">
+          <span class="when-loading">Getting ready…</span>
+          <span class="when-ready">Tap anywhere to start</span>
+          <span class="when-error">Something went wrong</span>
+        </span>
+        <span class="hero-sub">Hear the expressions and thumbs-up of the people around you.</span>
+      </span>
+
+      <span id="start-status" class="start-status">Loading models…</span>
+
+      <span id="start-guide" class="guide" aria-hidden="true"></span>
     </button>
 
-    <!-- Live screen -->
-    <main id="live-screen" class="screen hidden" aria-label="Live description">
-      <div id="status-strip" role="status">
-        <span id="st-live">● LIVE</span>
-        <span id="st-mode">OFFLINE</span>
-        <label id="tts-control" data-gesture-ignore title="Configure Cartesia on the server to enable this switch">
-          <input id="tts-toggle" type="checkbox" role="switch" aria-label="Use Cartesia text-to-speech" disabled />
-          <span>Cartesia</span>
-        </label>
-        <span id="st-faces">0 faces</span>
-        <span id="st-perf">-- fps · -- ms</span>
-      </div>
-      <div id="stage">
+    <!-- Live screen: the whole screen is the gesture surface (see ui/gestures.js). -->
+    <main id="live-screen" class="screen hidden" role="application" aria-label="Vibe Check live view" aria-describedby="legend" tabindex="-1" data-state="live">
+      <div id="stage" aria-hidden="true">
         <video id="video" playsinline muted></video>
         <canvas id="overlay"></canvas>
+        <div class="scrim"></div>
       </div>
-      <div id="caption" aria-live="polite">Watching…</div>
+
+      <div class="state-orb" aria-hidden="true">
+        <span class="state-ring"></span>
+        <span class="state-ring"></span>
+        <span class="state-icon">
+          <svg class="icon-paused" viewBox="0 0 24 24" width="44" height="44"><rect x="6" y="5" width="4.2" height="14" rx="1.4" fill="currentColor" /><rect x="13.8" y="5" width="4.2" height="14" rx="1.4" fill="currentColor" /></svg>
+          <svg class="icon-listening" viewBox="0 0 24 24" width="44" height="44"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
+          <svg class="icon-thinking" viewBox="0 0 24 24" width="44" height="44"><circle cx="6" cy="12" r="2.2" fill="currentColor" /><circle cx="12" cy="12" r="2.2" fill="currentColor" /><circle cx="18" cy="12" r="2.2" fill="currentColor" /></svg>
+        </span>
+        <span class="state-text">
+          <span class="text-paused" id="paused-text">Paused</span>
+          <span class="text-listening">Listening…</span>
+          <span class="text-thinking">Looking closer…</span>
+        </span>
+      </div>
+
+      <header class="hud-top">
+        <div class="pills">
+          <span id="st-live" class="pill pill-live" data-paused="false"><span class="dot"></span><span class="pill-text">Live</span></span>
+          <span id="st-mode" class="pill pill-mode" data-online="false">
+            <svg class="mode-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path class="cloud" d="M7 18h10.5a4 4 0 0 0 .6-7.96A6 6 0 0 0 6.6 9.1 4.5 4.5 0 0 0 7 18Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" /><rect class="chip" x="6" y="6" width="12" height="12" rx="2.5" fill="none" stroke="currentColor" stroke-width="2" /></svg>
+            <span class="mode-name">Offline</span><span class="mode-detail"></span>
+          </span>
+          <span id="st-faces" class="pill pill-faces">0 people</span>
+          <label id="tts-control" class="pill pill-switch" data-gesture-ignore hidden>
+            <input id="tts-toggle" type="checkbox" role="switch" aria-label="Use Cartesia text-to-speech" disabled />
+            <span>Cartesia voice</span>
+          </label>
+        </div>
+        <span id="st-perf" class="perf" aria-hidden="true">-- fps</span>
+      </header>
+
+      <section class="hud-bottom">
+        <ul id="people" class="people" aria-label="People in view"></ul>
+        <div id="caption-card" class="caption-card" data-source="offline">
+          <span class="caption-source" aria-hidden="true">
+            <span class="src-offline">On-device</span>
+            <span class="src-online">
+              <svg viewBox="0 0 24 24" width="14" height="14"><path d="M7 18h10.5a4 4 0 0 0 .6-7.96A6 6 0 0 0 6.6 9.1 4.5 4.5 0 0 0 7 18Z" fill="currentColor" /></svg>
+              Gemini
+            </span>
+          </span>
+          <p id="caption" aria-live="polite">Watching…</p>
+        </div>
+        <ul id="legend" class="legend" aria-label="Gestures"></ul>
+      </section>
     </main>
 
     <script type="module" src="/src/main.js"></script>
