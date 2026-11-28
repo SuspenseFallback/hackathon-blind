@@ -5,18 +5,18 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#07080c" />
     <meta name="color-scheme" content="dark" />
-    <meta name="description" content="Vibe Check describes the facial expressions and thumbs-up gestures of the people around you, out loud." />
+    <meta name="description" content="inSight describes the facial expressions and thumbs-up gestures of the people around you, out loud." />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%238ab4ff'/%3E%3Cstop offset='1' stop-color='%23c69bff'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='%2307080c'/%3E%3Ccircle cx='32' cy='32' r='20' fill='none' stroke='url(%23g)' stroke-width='5'/%3E%3Ccircle cx='25' cy='28' r='3' fill='%23f5f7fb'/%3E%3Ccircle cx='39' cy='28' r='3' fill='%23f5f7fb'/%3E%3Cpath d='M23 37q9 8 18 0' fill='none' stroke='%23f5f7fb' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E" />
-    <title>Vibe Check</title>
+    <title>inSight</title>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
     <!-- Start screen: the entire screen is one big button. Its accessible name is set
          from main.js (loading / ready); the visible status is its description. -->
-    <button id="start-screen" class="screen" data-state="loading" aria-label="Vibe Check is loading. Please wait." aria-describedby="start-status" disabled>
+    <button id="start-screen" class="screen" data-state="loading" aria-label="inSight is loading. Please wait." aria-describedby="start-status" disabled>
       <span class="aurora" aria-hidden="true"></span>
 
       <span class="brand" aria-hidden="true">
@@ -31,7 +31,7 @@
             </linearGradient>
           </defs>
         </svg>
-        <span class="brand-name">Vibe Check</span>
+        <span class="brand-name">inSight</span>
       </span>
 
       <span class="hero" aria-hidden="true">
@@ -62,7 +62,7 @@
     </button>
 
     <!-- Live screen: the whole screen is the gesture surface (see ui/gestures.js). -->
-    <main id="live-screen" class="screen hidden" role="application" aria-label="Vibe Check live view" aria-describedby="legend" tabindex="-1" data-state="live">
+    <main id="live-screen" class="screen hidden" role="application" aria-label="inSight live view" aria-describedby="legend" tabindex="-1" data-state="live">
       <div id="stage" aria-hidden="true">
         <video id="video" playsinline muted></video>
         <canvas id="overlay"></canvas>

@@ -96,9 +96,9 @@ function setStartState(state, status, label) {
   startScreen.dataset.state = state;
   startStatus.textContent = status;
   startScreen.setAttribute('aria-label', label ?? {
-    loading: 'Vibe Check is loading. Please wait.',
-    ready: 'Start Vibe Check. Tap anywhere to hear the people around you.',
-    error: 'Vibe Check could not start.',
+    loading: 'inSight is loading. Please wait.',
+    ready: 'Start inSight. Tap anywhere to hear the people around you.',
+    error: 'inSight could not start.',
   }[state]);
 }
 
@@ -128,7 +128,6 @@ cartesiaToggle.addEventListener('change', () => {
   stopAllSpeech();
   const message = cartesiaEnabled ? 'Cartesia voice enabled.' : 'Device voice enabled.';
   setCaption(message, 'offline');
-  announcer.markSpoken(clock());
   speak(message, { interrupt: true });
 });
 
@@ -180,7 +179,7 @@ startScreen.addEventListener('click', async () => {
   try {
     await startCamera(video);
   } catch (e) {
-    setStartState('error', `Camera error: ${e.message}`, 'Vibe Check could not open the camera. Tap anywhere to try again.');
+    setStartState('error', `Camera error: ${e.message}`, 'inSight could not open the camera. Tap anywhere to try again.');
     speak('I could not open the camera.');
     return;
   }
@@ -245,6 +244,9 @@ $('paused-text').textContent = VOICE_QUESTIONS ? 'Paused · double tap to resume
 function describeNow() {
   vibrate(30);
   if (paused) return say(resumeHint(), { interrupt: true });
+  // The tap covers everyone in view, so the next automatic update is 10 s away
+  // and only mentions what changes after this.
+  announcer.markDescribed(visible, clock());
   speakSmart(summarize(visible, { varied: VOICE.varied }), 'summary', { interrupt: true });
 }
 
@@ -341,7 +343,6 @@ async function toggleOnline() {
 /** source: 'online' (Gemini) | 'offline' (on-device), shown as a badge on the caption. */
 function say(text, { interrupt = false, source = 'offline' } = {}) {
   setCaption(text, source);
-  announcer.markSpoken(clock());
   if (!cartesiaEnabled) return speak(text, { interrupt });
   if (interrupt) stopSpeaking();
   cartesiaTts.speak(text, { interrupt }).catch((error) => {
