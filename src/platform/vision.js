@@ -1,3 +1,4 @@
+import { timed } from './model-stats.js';
 import { FaceLandmarker, GestureRecognizer, PoseLandmarker, FilesetResolver } from '@mediapipe/tasks-vision';
 import { MAX_FACES, DETECTION_CONFIDENCE, CROP_DETECTION_CONFIDENCE, HEAD_CROP_SIZE, POSE_LANDMARKS } from '../constants.js';
 
@@ -90,11 +91,11 @@ let lastPoses = [];
 let lastHands = [];
 let lastCropFaces = [];
 
-export function detectPeople(models, source, timestamp, { refreshBodies = true } = {}) {
+export function detectPeople(models, source, timestamp, { refreshBodies = true, hands: wantHands = true } = {}) {
   const W = source.videoWidth || source.naturalWidth || source.width;
   const H = source.videoHeight || source.naturalHeight || source.height;
 
-  const full = models.face.detectForVideo(source, timestamp);
+  const full = timed('face (full frame)', () => models.face.detectForVideo(source, timestamp));
   const faces = full.faceLandmarks.map((lm, i) => ({
     landmarks: lm,
     blendshapes: blendshapeMap(full.faceBlendshapes?.[i]),
@@ -109,8 +110,9 @@ export function detectPeople(models, source, timestamp, { refreshBodies = true }
     return { faces, poses: lastPoses, hands: lastHands };
   }
 
-  const poses = models.pose.detectForVideo(source, timestamp + 0.5).landmarks;
-  const result = models.gestures.recognizeForVideo(source, timestamp + 1);
+  const poses = timed('body pose', () => models.pose.detectForVideo(source, timestamp + 0.5)).landmarks;
+  // Hand gestures only matter for people in view; skip the model when nobody is.
+  const result = wantHands ? timed('hand gestures', () => models.gestures.recognizeForVideo(source, timestamp + 1)) : { landmarks: [], gestures: [] };
   const hands = result.landmarks.map((landmarks, i) => ({ landmarks, gestures: result.gestures[i] }));
   lastPoses = poses;
   lastHands = hands;
@@ -130,7 +132,7 @@ export function detectPeople(models, source, timestamp, { refreshBodies = true }
     cropCtx.fillStyle = '#000';
     cropCtx.fillRect(0, 0, HEAD_CROP_SIZE, HEAD_CROP_SIZE);
     cropCtx.drawImage(source, sx, sy, side, side, 0, 0, HEAD_CROP_SIZE, HEAD_CROP_SIZE);
-    const r = models.cropFace.detect(cropCanvas);
+    const r = timed('face (head crop)', () => models.cropFace.detect(cropCanvas));
     if (!r.faceLandmarks.length) continue;
 
     // Map crop coordinates back to full-frame normalized coordinates.

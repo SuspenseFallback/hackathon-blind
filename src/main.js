@@ -26,6 +26,7 @@ import {
   EMOTION_HOLD_MS, EMOTION_MIN_INTERVAL_MS, FACE_FPS, FALLBACK_PROBS,
   FEATURES, INTRO_TIMEOUT_MS, LISTEN_END_TONE_HZ, LISTEN_START_TONE_HZ,
   FACE_ID_MARGIN, FACE_ID_MATCH_THRESHOLD, FACE_ID_MAX_SAMPLES, FACE_ID_SAMPLE_INTERVAL_MS, FACE_ID_WAIT_MS,
+  BODY_EVERY_N_FRAMES, IDLE_BODY_EVERY_N_FRAMES, EMOTION_REFRESH_MS, EMOTION_CHANGE_THRESHOLD,
   QUESTION_TIMEOUT_MS,
   SUMMARY_TIMEOUT_MS, VOICE,
 } from './constants.js';
@@ -110,7 +111,7 @@ let emotionModel = null;
 let faceId = null; // face fingerprint model (FEATURES.faceRecognition); null if off or failed to load
 let delegate = '';
 const online = createOnlineDescriber();
-const cartesiaTts = createCartesiaTts();
+const cartesiaTts = createCartesiaTts({ playbackRate: VOICE.rate });
 const cartesiaWasEnabled = localStorage.getItem('tts-provider') === 'cartesia';
 let cartesiaEnabled = false;
 cartesiaToggle.checked = false;
@@ -177,7 +178,7 @@ Promise.all([
 
 const overlay = createOverlay($('overlay'), video);
 const tracker = createTracker();
-const announcer = createAnnouncer({ varied: VOICE.varied });
+const announcer = createAnnouncer({ varied: VOICE.varied, concise: VOICE.concise });
 // Person A, B, C... With face recognition on, someone who leaves and comes back
 // gets their old letter back. Fingerprints live in memory only (never stored or sent).
 // (Named faceRegistry, not `faces`: the main loop has a local `faces` = detected faces.)
@@ -444,7 +445,9 @@ function loop(frameTime) {
 
   // Faces and poses (poses also associate hand gestures with a person)
   const t0 = performance.now();
-  const { faces, poses, hands } = detectPeople(vision, video, t0, { refreshBodies: frameNo % 2 === 0 });
+  // Body pose + hands less often when nobody is in view (nearby faces are still found every frame).
+  const bodyEvery = visible.length ? BODY_EVERY_N_FRAMES : IDLE_BODY_EVERY_N_FRAMES;
+  const { faces, poses, hands } = detectPeople(vision, video, t0, { refreshBodies: frameNo % bodyEvery === 0, hands: visible.length > 0 });
   perf.faceMs = perf.faceMs * 0.8 + (performance.now() - t0) * 0.2;
 
   const detections = faces.map((f) => ({ box: boxFromLandmarks(f.landmarks), ...f }));
@@ -482,11 +485,15 @@ function loop(frameTime) {
 // (or after FACE_ID_WAIT_MS), decides: someone seen before, or someone new.
 function updateIdentity(t, now) {
   const s = t.state;
-  if (faceId && now - (s.faceIdAt ?? -Infinity) >= FACE_ID_SAMPLE_INTERVAL_MS && !faceId.busy) {
+  // Fingerprint until we know who this is, plus a few extra views to learn their face.
+  // After that, stop: more fingerprints wouldn't be used (this was ~30% of all model work).
+  const needsFingerprint = !s.person || (s.fpTaken ?? 0) < FACE_ID_MAX_SAMPLES;
+  if (faceId && needsFingerprint && now - (s.faceIdAt ?? -Infinity) >= FACE_ID_SAMPLE_INTERVAL_MS && !faceId.busy) {
     s.faceIdAt = now;
     faceId.embed(video, t.det.landmarks).then((r) => {
       if (!r) return; // busy, or not a good enough view this time
       s.fingerprint = r.embedding;
+      s.fpTaken = (s.fpTaken ?? 0) + 1;
       if (s.person) faceRegistry.addSample(s.person.letter, r.embedding);
     });
   }
@@ -508,17 +515,38 @@ function logIdentity(p, hadFingerprint) {
   console.info(`[face-id] Person ${p.letter}: ${what} · best match ${f(p.score)} · runner-up ${f(p.runnerUp)} · threshold ${FACE_ID_MATCH_THRESHOLD}`);
 }
 
-// Runs the emotion model on whichever person has waited longest.
+// Runs the emotion model on whichever person has waited longest, but only if their
+// face has changed since the last reading (or it's been EMOTION_REFRESH_MS). A still
+// face doesn't need re-reading 5 times a second.
 function scheduleEmotion(now) {
   if (!emotionModel || emotionModel.busy || !visible.length) return;
-  const t = visible.reduce((a, b) => ((a.state.emoAt ?? 0) <= (b.state.emoAt ?? 0) ? a : b));
-  if (now - (t.state.emoAt ?? 0) < EMOTION_MIN_INTERVAL_MS) return;
+  const due = visible.filter((t) => {
+    const s = t.state;
+    const since = now - (s.emoAt ?? -Infinity);
+    if (since < EMOTION_MIN_INTERVAL_MS) return false;
+    return !s.probs || since >= EMOTION_REFRESH_MS || faceChange(s.emoBlend, t.det.blendshapes) >= EMOTION_CHANGE_THRESHOLD;
+  });
+  if (!due.length) return;
+  const t = due.reduce((a, b) => ((a.state.emoAt ?? 0) <= (b.state.emoAt ?? 0) ? a : b));
   t.state.emoAt = now;
+  t.state.emoBlend = t.det.blendshapes;
   emotionModel.classify(video, t.box).then((r) => {
     if (!r) return;
     smoothProbs(t.state, r.probs);
     perf.emoMs = perf.emoMs * 0.8 + r.ms * 0.2;
   });
+}
+
+// How much the expression-related face muscles moved between two readings (0..1 average).
+const EXPRESSION_SIGNALS = [
+  'mouthSmileLeft', 'mouthSmileRight', 'mouthFrownLeft', 'mouthFrownRight', 'browDownLeft', 'browDownRight',
+  'browInnerUp', 'jawOpen', 'eyeWideLeft', 'eyeWideRight', 'mouthPressLeft', 'mouthPressRight', 'noseSneerLeft', 'noseSneerRight',
+];
+function faceChange(a, b) {
+  if (!a || !b) return Infinity;
+  let sum = 0;
+  for (const k of EXPRESSION_SIGNALS) sum += Math.abs((a[k] ?? 0) - (b[k] ?? 0));
+  return sum / EXPRESSION_SIGNALS.length;
 }
 
 

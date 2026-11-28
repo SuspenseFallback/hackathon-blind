@@ -84,7 +84,7 @@ export function summarize(visible, { varied = false } = {}) {
   return `${count} ${parts.join(' ')}`;
 }
 
-export function createAnnouncer({ cooldownMs = ANNOUNCE_COOLDOWN_MS, personCooldownMs = EMOTION_UPDATE_INTERVAL_MS, introWaitMs = INTRO_WAIT_MS, varied = false } = {}) {
+export function createAnnouncer({ cooldownMs = ANNOUNCE_COOLDOWN_MS, personCooldownMs = EMOTION_UPDATE_INTERVAL_MS, introWaitMs = INTRO_WAIT_MS, varied = false, concise = false } = {}) {
   let lastSpoke = -Infinity;
   let lastKind = null;
   let lastTrack = null;
@@ -174,7 +174,9 @@ export function createAnnouncer({ cooldownMs = ANNOUNCE_COOLDOWN_MS, personCoold
       const named = all.filter((l) => l.letter).map((l) => `Person ${l.letter}`);
       const unnamed = all.filter((l) => !l.letter);
       const parts = [];
-      if (named.length === 1) parts.push(pick('leave', [`${named[0]} has gone.`, `${named[0]} left.`, `${named[0]} is out of view now.`], varied));
+      if (named.length === 1) {
+        parts.push(concise ? `${named[0]} left.` : pick('leave', [`${named[0]} has gone.`, `${named[0]} left.`, `${named[0]} is out of view now.`], varied));
+      }
       else if (named.length > 1) parts.push(`${named.slice(0, -1).join(', ')} and ${named[named.length - 1]} have gone.`);
       for (const l of unnamed) parts.push(l.zone === 'center' ? 'The person in front of you has gone.' : `The person on your ${l.zone} has gone.`);
       return parts.join(' ');
@@ -205,6 +207,7 @@ export function createAnnouncer({ cooldownMs = ANNOUNCE_COOLDOWN_MS, personCoold
           `Looks like Person ${p.letter} is back, ${where}. ${desc}`,
         ], varied);
       }
+      if (concise) return `New person ${where}: Person ${p.letter}. ${desc}`;
       return pick('new', [
         `Someone new is ${where}. I'll call them Person ${p.letter}. ${desc}`,
         `There's someone new ${where}. Let's call them Person ${p.letter}. ${desc}`,
@@ -224,7 +227,9 @@ export function createAnnouncer({ cooldownMs = ANNOUNCE_COOLDOWN_MS, personCoold
       }
       const onlyNew = Object.fromEntries(newCues.map((c) => [c, true]));
       clauses.push(...cueClauses(onlyNew));
-      return `${subject(t, all)} ${joinClauses(clauses)}.`;
+      // Concise: just the name (where they are was said when they appeared).
+      const who = concise && t.state.person?.letter ? `Person ${t.state.person.letter}` : subject(t, all);
+      return `${who} ${joinClauses(clauses)}.`;
     }
   }
 

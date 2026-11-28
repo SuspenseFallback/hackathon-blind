@@ -3,7 +3,7 @@ function accessHeaders() {
   return code ? { 'x-access-code': code } : {};
 }
 
-export function createCartesiaTts() {
+export function createCartesiaTts({ playbackRate = 1 } = {}) {
   const state = { available: false, error: null, pending: 0 };
   let generation = 0;
   let queue = Promise.resolve();
@@ -67,6 +67,8 @@ export function createCartesiaTts() {
   function playBlob(blob) {
     const url = URL.createObjectURL(blob);
     const audio = new Audio(url);
+    audio.preservesPitch = true; // faster, not higher-pitched
+    audio.playbackRate = playbackRate;
     activeAudio = audio;
 
     return new Promise((resolve, reject) => {

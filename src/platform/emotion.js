@@ -1,3 +1,4 @@
+import { timed } from './model-stats.js';
 // Facial emotion classifier: HSEmotion / EmotiEffLib `enet_b0_8_best_afew`
 // (EfficientNet-B0 trained on AffectNet). Runs on-device with ONNX Runtime Web.
 import { ort, runExclusive } from './ort.js';
@@ -43,7 +44,7 @@ export async function createEmotionModel(url = '/models/enet_b0_8_best_afew.onnx
         input[plane + i] = (px[j + 1] / 255 - EMOTION_INPUT_MEAN[1]) / EMOTION_INPUT_STD[1];
         input[2 * plane + i] = (px[j + 2] / 255 - EMOTION_INPUT_MEAN[2]) / EMOTION_INPUT_STD[2];
       }
-      const out = await runExclusive(() => session.run({ [inputName]: new ort.Tensor('float32', input, [1, 3, EMOTION_INPUT_SIZE, EMOTION_INPUT_SIZE]) }));
+      const out = await runExclusive(() => timed('emotion', () => session.run({ [inputName]: new ort.Tensor('float32', input, [1, 3, EMOTION_INPUT_SIZE, EMOTION_INPUT_SIZE]) })));
       const logits = out[outputName].data;
 
       // softmax

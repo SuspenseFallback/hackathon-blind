@@ -1,7 +1,7 @@
 // Text-to-speech with the phone's own default voice (the one the user chose in
 // their system settings, with their speed and pitch). Works offline.
 
-import { SPEECH_BASE_MS, SPEECH_MS_PER_WORD, ANDROID_SPEAK_DELAY_MS, LISTEN_START_TONE_HZ } from '../constants.js';
+import { SPEECH_BASE_MS, SPEECH_MS_PER_WORD, ANDROID_SPEAK_DELAY_MS, LISTEN_START_TONE_HZ, VOICE } from '../constants.js';
 
 const synth = window.speechSynthesis;
 
@@ -20,7 +20,7 @@ export function unlockSpeech() {
 let speakingUntil = 0;
 let lastUtterance = null;
 let delayedSpeak = null; // the short Android delay below; cancelled by stopSpeaking()
-const estimateMs = (text) => SPEECH_BASE_MS + text.split(/\s+/).length * SPEECH_MS_PER_WORD;
+const estimateMs = (text) => SPEECH_BASE_MS + (text.split(/\s+/).length * SPEECH_MS_PER_WORD) / VOICE.rate;
 
 export function speak(text, { interrupt = true } = {}) {
   if (interrupt) synth.cancel();
@@ -28,6 +28,7 @@ export function speak(text, { interrupt = true } = {}) {
   else if (synth.pending && !synth.speaking) synth.cancel();
 
   const u = new SpeechSynthesisUtterance(text);
+  u.rate = VOICE.rate; // the phone's own voice, just faster
   u.onend = u.onerror = () => {
     if (lastUtterance === u) speakingUntil = 0;
   };

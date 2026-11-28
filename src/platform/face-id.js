@@ -4,6 +4,7 @@
 // point in nearly the same direction (high cosine similarity).
 // Fingerprints never leave the phone: they're only kept in memory (see core/face-id.js).
 import { ort, runExclusive } from './ort.js';
+import { timed } from './model-stats.js';
 import { fivePoints, eyeDistance, headTurn, similarityTransform, normalize } from '../core/face-id.js';
 import { FACE_ID_INPUT_SIZE as SIZE, FACE_ID_MIN_EYE_PX, FACE_ID_MAX_TURN } from '../constants.js';
 
@@ -60,7 +61,7 @@ export async function createFaceIdModel(url = '/models/face_recognition_sface_20
         input[plane + i] = px[j + 1];
         input[2 * plane + i] = px[j + 2];
       }
-      const out = await runExclusive(() => session.run({ [inputName]: new ort.Tensor('float32', input, [1, 3, SIZE, SIZE]) }));
+      const out = await runExclusive(() => timed('face fingerprint', () => session.run({ [inputName]: new ort.Tensor('float32', input, [1, 3, SIZE, SIZE]) })));
       return { embedding: normalize(out[outputName].data), ms: performance.now() - t0 };
     } finally {
       busy = false;

@@ -276,3 +276,14 @@ test('someone who left and came back is introduced again', () => {
   const back = { id: 2, box: box(0.6), state: { person: { letter: 'A', returning: true }, emotion: { key: 'happy', phrase: 'happy' }, cues: {} } };
   assert.equal(ann.tick([back], [{ type: 'appeared', track: back }], 9000), 'Person A is back, on your right. They look happy.');
 });
+
+test('concise wording: short automatic announcements', () => {
+  const ann = createAnnouncer({ concise: true });
+  const a = { id: 1, box: box(0.05), state: { person: { letter: 'A' }, emotion: { key: 'neutral', phrase: 'calm' }, cues: {} } };
+  assert.equal(ann.tick([a], [{ type: 'appeared', track: a }], 0), 'New person on your left: Person A. They look calm.');
+  a.state.emotion = { key: 'happy', phrase: 'happy' };
+  assert.equal(ann.tick([a], [], 5000), 'Person A now looks happy.');
+  assert.equal(ann.tick([], [{ type: 'left', track: a }], 8000), 'Person A left.');
+  const back = { id: 2, box: box(0.7), state: { person: { letter: 'A', returning: true }, emotion: { key: 'happy', phrase: 'happy' }, cues: {} } };
+  assert.equal(ann.tick([back], [{ type: 'appeared', track: back }], 11000), 'Person A is back, on your right. They look happy.');
+});
