@@ -28,7 +28,7 @@ import {
   FACE_ID_MARGIN, FACE_ID_MATCH_THRESHOLD, FACE_ID_MAX_SAMPLES, FACE_ID_SAMPLE_INTERVAL_MS, FACE_ID_WAIT_MS,
   REJOIN_MS, VIEW_HOLD_MS,
   BODY_EVERY_N_FRAMES, IDLE_BODY_EVERY_N_FRAMES, EMOTION_REFRESH_MS, EMOTION_CHANGE_THRESHOLD,
-  QUESTION_TIMEOUT_MS,
+  QUESTION_TIMEOUT_MS, CAMERA_RESUME_TIMEOUT_MS,
   SPEECH_BASE_MS, SPEECH_MS_PER_WORD, SUMMARY_TIMEOUT_MS, VOICE,
 } from './constants.js';
 
@@ -247,7 +247,7 @@ $('paused-text').textContent = VOICE_QUESTIONS ? 'Paused · double tap to resume
 function describeNow() {
   vibrate(30);
   if (paused) return say(resumeHint(), { interrupt: true });
-  // The tap covers everyone in view, so the next automatic update is 10 s away
+  // The tap covers everyone in view, so the next automatic update is a full interval (ANNOUNCE_INTERVAL_MS) away
   // and only mentions what changes after this.
   announcer.markDescribed(visible, clock());
   speakSmart(summarize(visible, { varied: VOICE.varied }), 'summary', { interrupt: true });
@@ -282,12 +282,19 @@ async function ask() {
     listening = false;
     const resume = resumeQuestionCamera;
     resumeQuestionCamera = null;
-    try {
-      await resume?.();
-    } catch (error) {
-      console.error('Could not resume camera after the question', error);
-      setCaption('Could not resume the camera. Please restart it.', 'offline');
-    }
+    // Detection is stopped during a question; don't leave the app blind if the camera is
+    // slow to restart (video.play() can take seconds on some browsers). It catches up anyway.
+    // A failure is reported whenever it happens, even after we've carried on.
+    const resuming = Promise.resolve(resume?.()).then(
+      () => 'ok',
+      (error) => {
+        console.error('Could not resume camera after the question', error);
+        setCaption('Could not resume the camera. Please restart it.', 'offline');
+        return 'failed';
+      },
+    );
+    const slow = new Promise((ok) => setTimeout(() => ok('slow'), CAMERA_RESUME_TIMEOUT_MS));
+    if ((await Promise.race([resuming, slow])) === 'slow') console.warn(`Camera took over ${CAMERA_RESUME_TIMEOUT_MS} ms to restart; carrying on.`);
     questionCameraPaused = false;
     questionInProgress = false;
     questionFrame = null;

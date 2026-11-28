@@ -42,7 +42,7 @@ test('stabilize waits 1.2s before switching, flicker resets the timer', () => {
 });
 
 test('announcer: one update every 10 s with intro, emotion change, short thumb cue, leaving', () => {
-  const ann = createAnnouncer();
+  const ann = createAnnouncer({ intervalMs: 10000 });
   const t = { id: 1, box: box(0.05), state: { emotion: { key: 'neutral', phrase: 'calm' }, cues: {} } };
   assert.equal(ann.tick([t], [{ type: 'appeared', track: t }], 0), null, 'waits to know who they are');
   // No identity after 1.5 s: the very first introduction is said straight away anyway.
@@ -120,7 +120,7 @@ test('tracker handles two people at once', () => {
 });
 
 test('announcer with letters batches news into one update', () => {
-  const ann = createAnnouncer();
+  const ann = createAnnouncer({ intervalMs: 10000 });
   const a = { id: 1, box: box(0.05), state: { person: { letter: 'A' }, emotion: { key: 'happy', phrase: 'happy' }, cues: {} } };
   assert.equal(ann.tick([a], [{ type: 'appeared', track: a }], 0), "Someone new is on your left. I'll call them Person A. They look happy.");
   assert.equal(ann.lastKind, 'intro');
@@ -141,7 +141,7 @@ test('announcer with letters batches news into one update', () => {
 });
 
 test('announcer: several people arriving and leaving together', () => {
-  const ann = createAnnouncer();
+  const ann = createAnnouncer({ intervalMs: 10000 });
   const a = { id: 1, box: box(0.05), state: { person: { letter: 'A' }, emotion: { key: 'happy', phrase: 'happy' }, cues: {} } };
   const b = { id: 2, box: box(0.75), state: { person: { letter: 'B' }, emotion: { key: 'neutral', phrase: 'calm' }, cues: {} } };
   assert.equal(
@@ -330,7 +330,7 @@ test('leaves wait out speech, come first in the update, and combine', () => {
 });
 
 test('someone who left and came back is introduced again', () => {
-  const ann = createAnnouncer();
+  const ann = createAnnouncer({ intervalMs: 10000 });
   const a = { id: 1, box: box(0.1), state: { person: { letter: 'A' }, emotion: { key: 'neutral', phrase: 'calm' }, cues: {} } };
   ann.tick([a], [{ type: 'appeared', track: a }], 0);
   assert.equal(ann.tick([], [{ type: 'left', track: a }], 5000), null);
@@ -341,7 +341,7 @@ test('someone who left and came back is introduced again', () => {
 });
 
 test('concise wording: short automatic announcements', () => {
-  const ann = createAnnouncer({ concise: true });
+  const ann = createAnnouncer({ intervalMs: 10000, concise: true });
   const a = { id: 1, box: box(0.05), state: { person: { letter: 'A' }, emotion: { key: 'neutral', phrase: 'calm' }, cues: {} } };
   assert.equal(ann.tick([a], [{ type: 'appeared', track: a }], 0), 'New person on your left: Person A. They look calm.');
   a.state.emotion = { key: 'happy', phrase: 'happy' };
@@ -399,4 +399,57 @@ test('a body facing the camera with no readable face needs both shoulders to cou
   const sideOneShoulder = body({ rEar: 0.1 });
   sideOneShoulder[12] = pt(0.58, 0.42, 0.2);
   assert.equal(headFromPose(sideOneShoulder).view, 'side', 'side-on people often hide one shoulder');
+});
+
+// --- default 3 s batching and quick exits -------------------------------------
+import { ANNOUNCE_INTERVAL_MS, LEAVE_ANNOUNCE_DELAY_MS } from '../src/constants.js';
+
+const personA = (x = 0.1) => ({ id: Math.random(), box: box(x), state: { person: { letter: 'A' }, emotion: { key: 'neutral', phrase: 'calm' }, cues: {} } });
+
+test('default timing: updates come every ANNOUNCE_INTERVAL_MS', () => {
+  const ann = createAnnouncer({ concise: true });
+  const a = personA();
+  ann.tick([a], [{ type: 'appeared', track: a }], 0); // first intro: straight away
+  a.state.emotion = { key: 'happy', phrase: 'happy' };
+  assert.equal(ann.tick([a], [], ANNOUNCE_INTERVAL_MS - 1), null);
+  assert.equal(ann.tick([a], [], ANNOUNCE_INTERVAL_MS), 'Person A now looks happy.');
+});
+
+test('a quick exit and return is not announced at all (no "left", no "is back")', () => {
+  const ann = createAnnouncer({ concise: true });
+  const a = personA();
+  ann.tick([a], [{ type: 'appeared', track: a }], 0);
+  // Gone, and the next update is due, but they haven't been gone long enough yet...
+  assert.equal(ann.tick([], [{ type: 'left', track: a }], 5000), null);
+  assert.equal(ann.tick([], [], 5000 + LEAVE_ANNOUNCE_DELAY_MS - 1), null);
+  // ...and they're back (face recognition: same letter, "returning").
+  const back = { ...personA(0.6), state: { ...personA().state, person: { letter: 'A', returning: true } } };
+  for (let t = 5000 + LEAVE_ANNOUNCE_DELAY_MS; t <= 20000; t += 500) {
+    assert.equal(ann.tick([back], t === 5000 + LEAVE_ANNOUNCE_DELAY_MS ? [{ type: 'appeared', track: back }] : [], t), null, `nothing said at ${t}`);
+  }
+});
+
+test('back after "left" was due but before it was said: still silent', () => {
+  const ann = createAnnouncer({ concise: true });
+  const a = personA();
+  ann.tick([a], [{ type: 'appeared', track: a }], 0);
+  ann.tick([], [{ type: 'left', track: a }], 1000); // next update not due until 3000
+  const back = { ...personA(), state: { ...personA().state, person: { letter: 'A', returning: true } } };
+  assert.equal(ann.tick([back], [{ type: 'appeared', track: back }], 2800), null); // back before the update
+  assert.equal(ann.tick([back], [], 3000), null);
+  assert.equal(ann.tick([back], [], 9000), null);
+});
+
+test('a real exit is announced soon after LEAVE_ANNOUNCE_DELAY_MS, then a return is', () => {
+  const ann = createAnnouncer({ concise: true });
+  const a = personA();
+  ann.tick([a], [{ type: 'appeared', track: a }], 0);
+  assert.equal(ann.tick([], [{ type: 'left', track: a }], 5000), null);
+  let said = null, at = null;
+  for (let t = 5000; t <= 12000 && !said; t += 100) { said = ann.tick([], [], t); at = t; }
+  assert.equal(said, 'Person A left.');
+  assert.ok(at >= 5000 + LEAVE_ANNOUNCE_DELAY_MS && at <= 5000 + LEAVE_ANNOUNCE_DELAY_MS + 100, `said at ${at}`);
+  const back = { ...personA(0.6), state: { ...personA().state, person: { letter: 'A', returning: true } } };
+  ann.tick([back], [{ type: 'appeared', track: back }], 9000);
+  assert.equal(ann.tick([back], [], at + ANNOUNCE_INTERVAL_MS), 'Person A is back, on your right. They look calm.');
 });

@@ -1,13 +1,15 @@
 // Decides WHAT to say and WHEN. Changes (someone appears, an expression changes,
 // a thumbs gesture, someone leaves) are collected and spoken together as one
-// update every ANNOUNCE_INTERVAL_MS (10 s), so the voice never chatters. Only the
+// update every ANNOUNCE_INTERVAL_MS (3 s), so the voice never chatters. Only the
 // very first introduction is spoken right away, so the user isn't left in silence.
+// Someone who steps out and back in quickly (within LEAVE_ANNOUNCE_DELAY_MS) is not
+// mentioned at all.
 // Pure logic: returns text; the caller speaks it.
 import { horizontalZone, distanceBand, zonePhrase } from './position.js';
 import { pick, numberWord } from './phrasing.js';
 import {
   GESTURE_CUES, ORDINALS,
-  ANNOUNCE_INTERVAL_MS, INTRO_WAIT_MS,
+  ANNOUNCE_INTERVAL_MS, INTRO_WAIT_MS, LEAVE_ANNOUNCE_DELAY_MS,
 } from '../constants.js';
 
 
@@ -110,7 +112,7 @@ const leaverName = (l) => (l.letter ? `Person ${l.letter}` : l.zone === 'center'
  * concise: shorter automatic sentences ("Person A left.", "Person A now looks happy.").
  * Tap summaries are never shortened.
  */
-export function createAnnouncer({ intervalMs = ANNOUNCE_INTERVAL_MS, introWaitMs = INTRO_WAIT_MS, varied = false, concise = false } = {}) {
+export function createAnnouncer({ intervalMs = ANNOUNCE_INTERVAL_MS, introWaitMs = INTRO_WAIT_MS, leaveDelayMs = LEAVE_ANNOUNCE_DELAY_MS, varied = false, concise = false } = {}) {
   let nextAt = -Infinity; // time of the next update
   let started = false; // has anything been said yet?
   let lastKind = null;
@@ -149,15 +151,18 @@ export function createAnnouncer({ intervalMs = ANNOUNCE_INTERVAL_MS, introWaitMs
     for (const e of events) {
       if (e.type === 'appeared') e.track.state.ann ??= newAnn(now);
       // Only people we told the user about are worth a "has gone".
-      if (e.type === 'left' && e.track.state.ann?.introduced) leaves.push({ zone: horizontalZone(e.track.box), letter: e.track.state.person?.letter });
+      if (e.type === 'left' && e.track.state.ann?.introduced) leaves.push({ zone: horizontalZone(e.track.box), letter: e.track.state.person?.letter, at: now });
     }
     linkPeople(visible, now);
 
     // "Has gone" only for people really gone: not someone still on screen under a new
-    // track. Once really gone, forget what we said, so a return is announced afresh.
+    // track, and not someone back within LEAVE_ANNOUNCE_DELAY_MS. Their memory is kept
+    // until "left" is actually said, so a quick return is silent (not "is back").
     const onScreen = new Set(visible.map((t) => t.state.person?.letter).filter(Boolean));
     leaves = leaves.filter((l) => !(l.letter && onScreen.has(l.letter)));
-    for (const l of leaves) if (l.letter) byLetter.delete(l.letter);
+    const goneLongEnough = leaves.filter((l) => now - l.at >= leaveDelayMs);
+    // When the next not-yet-certain leave becomes certain (so it isn't held a whole interval longer).
+    const nextLeaveDue = Math.min(...leaves.filter((l) => !goneLongEnough.includes(l)).map((l) => l.at + leaveDelayMs));
 
     for (const t of visible) {
       const a = (t.state.ann ??= newAnn(now));
@@ -181,14 +186,14 @@ export function createAnnouncer({ intervalMs = ANNOUNCE_INTERVAL_MS, introWaitMs
       const a = t.state.ann;
       return a.introduced && ((t.state.emotion && t.state.emotion.key !== a.emotionKey) || a.seen.size);
     });
-    if (!intros.length && !updates.length && !leaves.length) {
-      if (started) nextAt = now + intervalMs; // nothing new: look again in 10 s
+    if (!intros.length && !updates.length && !goneLongEnough.length) {
+      if (started) nextAt = Math.min(now + intervalMs, nextLeaveDue); // nothing new: look again in 3 s
       return null;
     }
 
     const sorted = (list) => [...list].sort((a, b) => centerX(a) - centerX(b));
     const parts = [];
-    if (leaves.length) parts.push(gone(leaves));
+    if (goneLongEnough.length) parts.push(gone(goneLongEnough));
     if (intros.length === 1) parts.push(intro(intros[0], visible));
     else if (intros.length) {
       const allNew = intros.every((t) => !t.state.person?.returning);
@@ -204,9 +209,11 @@ export function createAnnouncer({ intervalMs = ANNOUNCE_INTERVAL_MS, introWaitMs
     lastKind = parts.length === 1 && intros.length === 1 ? 'intro' : !intros.length && !updates.length ? 'leave' : 'update';
     lastTrack = lastKind === 'intro' ? intros[0] : null;
     for (const t of [...intros, ...updates]) remember(t, now);
-    leaves = [];
+    // "Left" has now been said: forget them, so a later return is announced ("is back").
+    for (const l of goneLongEnough) if (l.letter) byLetter.delete(l.letter);
+    leaves = leaves.filter((l) => !goneLongEnough.includes(l));
     started = true;
-    nextAt = now + intervalMs;
+    nextAt = Math.min(now + intervalMs, nextLeaveDue);
     return parts.join(' ');
   }
 

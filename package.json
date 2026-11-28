@@ -10,7 +10,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "dev:phone": "vite --mode phone",
-    "test": "node --test tests/core.test.mjs tests/server.test.mjs tests/cartesia.test.mjs tests/recorder.test.mjs tests/gestures.test.mjs tests/face-id.test.mjs"
+    "test": "node --test tests/core.test.mjs tests/server.test.mjs tests/cartesia.test.mjs tests/recorder.test.mjs tests/gestures.test.mjs tests/face-id.test.mjs tests/camera.test.mjs tests/speech.test.mjs"
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "^1.2.3",
