@@ -16,9 +16,17 @@ export async function startCamera(video) {
   return stream;
 }
 
-export function pauseCamera(video) {
+/**
+ * Freezes the camera picture (e.g. while the user asks a question).
+ * still: optional <canvas> laid over the video. The current frame is copied onto it
+ * first, because iPhone Safari paints a paused video black once its track is
+ * disabled (Chrome keeps the last frame). The still stays up until the live camera
+ * has a new frame again, so there's no black flash on resume either.
+ */
+export function pauseCamera(video, still = null) {
   const tracks = video.srcObject?.getVideoTracks() ?? [];
   const enabled = tracks.map((track) => track.enabled);
+  showStill(video, still);
   video.pause();
   for (const track of tracks) track.enabled = false;
 
@@ -27,8 +35,33 @@ export function pauseCamera(video) {
     if (resumed) return;
     resumed = true;
     tracks.forEach((track, i) => { track.enabled = enabled[i]; });
-    await video.play();
+    try {
+      await video.play();
+    } finally {
+      hideStillOnNextFrame(video, still);
+    }
   };
+}
+
+function showStill(video, still) {
+  if (!still || !video.videoWidth) return;
+  still.width = video.videoWidth;
+  still.height = video.videoHeight;
+  try {
+    still.getContext('2d').drawImage(video, 0, 0);
+    still.hidden = false;
+  } catch (e) {
+    console.warn('Could not freeze the camera picture', e);
+  }
+}
+
+function hideStillOnNextFrame(video, still) {
+  if (!still || still.hidden) return;
+  const hide = () => { still.hidden = true; };
+  if (video.requestVideoFrameCallback) {
+    video.requestVideoFrameCallback(hide);
+    setTimeout(hide, 1500); // never leave the still up if no new frame comes
+  } else hide();
 }
 
 let wakeLock = null;
