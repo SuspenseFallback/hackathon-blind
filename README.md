@@ -51,7 +51,7 @@ The key stays on the server: the phone calls `/api/describe` (Vite middleware in
 sentence as a draft. It is scoped to facial expressions and thumbs-up/down gestures. If it
 takes longer than 2.5s (4s for a tap) or fails, the on-device sentence is spoken instead.
 Quick changes (expressions and thumbs gestures) are always on-device.
-Captions spoken from Gemini show a ☁ badge.
+Captions spoken from Gemini show a ☁ Gemini badge (on-device ones show On-device).
 
 ## Cartesia text-to-speech (optional)
 1. Add `CARTESIA_API_KEY` and `CARTESIA_VOICE_ID` to `.env`. Get an API key from Cartesia and choose a voice in the [Cartesia voice library](https://play.cartesia.ai/voices).
