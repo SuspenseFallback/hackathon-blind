@@ -26,6 +26,7 @@ import {
   EMOTION_HOLD_MS, EMOTION_MIN_INTERVAL_MS, FACE_FPS, FALLBACK_PROBS,
   FEATURES, INTRO_TIMEOUT_MS, LISTEN_END_TONE_HZ, LISTEN_START_TONE_HZ,
   FACE_ID_MARGIN, FACE_ID_MATCH_THRESHOLD, FACE_ID_MAX_SAMPLES, FACE_ID_SAMPLE_INTERVAL_MS, FACE_ID_WAIT_MS,
+  REJOIN_MS, VIEW_HOLD_MS,
   BODY_EVERY_N_FRAMES, IDLE_BODY_EVERY_N_FRAMES, EMOTION_REFRESH_MS, EMOTION_CHANGE_THRESHOLD,
   QUESTION_TIMEOUT_MS,
   SPEECH_BASE_MS, SPEECH_MS_PER_WORD, SUMMARY_TIMEOUT_MS, VOICE,
@@ -42,8 +43,6 @@ const caption = $('caption');
 const captionCard = $('caption-card');
 const startStatus = $('start-status');
 const peopleList = $('people');
-const cartesiaToggle = $('tts-toggle');
-const cartesiaControl = $('tts-control');
 
 // * Gesture guide: shown on the start screen and as a legend on the live screen.
 const ICONS = {
@@ -112,32 +111,14 @@ let faceId = null; // face fingerprint model (FEATURES.faceRecognition); null if
 let delegate = '';
 const online = createOnlineDescriber();
 const cartesiaTts = createCartesiaTts({ playbackRate: VOICE.rate });
-const cartesiaWasEnabled = localStorage.getItem('tts-provider') === 'cartesia';
-let cartesiaEnabled = false;
-// Cartesia failures in a row. One failed sentence (a network blip, blocked audio) is
-// just said with the device voice; only CARTESIA_MAX_FAILURES in a row switch it off.
-let cartesiaFailures = 0;
-const CARTESIA_MAX_FAILURES = 3;
-cartesiaToggle.checked = false;
+// Cartesia is the voice. The device's own voice only fills in for a single sentence
+// Cartesia couldn't deliver (no connection, a server error), so the app never goes silent.
+// The one exception: the server has no Cartesia key at all, then the device voice is used.
+let cartesiaEnabled = true;
+localStorage.removeItem('tts-provider'); // old builds could save "device" here after a failure
 cartesiaTts.checkAvailability().then((available) => {
-  cartesiaToggle.disabled = !available;
-  cartesiaControl.hidden = !available; // the switch only appears when the server has Cartesia set up
-  cartesiaToggle.title = available ? 'Use Cartesia-generated speech' : cartesiaTts.state.error?.message || 'Cartesia is unavailable';
-  if (available && cartesiaWasEnabled) {
-    cartesiaEnabled = true;
-    cartesiaToggle.checked = true;
-  } else if (!available && cartesiaWasEnabled) {
-    localStorage.setItem('tts-provider', 'device');
-  }
-});
-
-cartesiaToggle.addEventListener('change', () => {
-  stopAllSpeech();
-  cartesiaTts.unlock(); // inside the tap, so iPhone allows Cartesia audio from now on
-  cartesiaEnabled = cartesiaToggle.checked;
-  cartesiaFailures = 0;
-  localStorage.setItem('tts-provider', cartesiaEnabled ? 'cartesia' : 'device');
-  say(cartesiaEnabled ? 'Cartesia voice enabled.' : 'Device voice enabled.', { interrupt: true });
+  cartesiaEnabled = available;
+  if (!available) console.warn('Cartesia is not set up on the server; using the device voice.', cartesiaTts.state.error);
 });
 
 function isSpeaking() {
@@ -407,22 +388,12 @@ function say(text, { interrupt = false, source = 'offline' } = {}) {
     return true; // said (speak() itself returns nothing; callers rely on true/false here)
   }
   if (interrupt) stopSpeaking();
-  cartesiaTts.speak(text, { interrupt }).then(
-    () => { cartesiaFailures = 0; },
-    (error) => {
-      if (error.name === 'AbortError' || !cartesiaEnabled || listening) return;
-      cartesiaFailures++;
-      console.warn(`Cartesia TTS failed (${cartesiaFailures} in a row); saying this with the device voice`, error);
-      if (cartesiaFailures < CARTESIA_MAX_FAILURES) return speak(text, { interrupt: false });
-      // Keeps failing: switch to the device voice for this session, and say so once.
-      // The saved choice stays Cartesia, so it's tried again next time the app opens.
-      cartesiaEnabled = false;
-      cartesiaToggle.checked = false;
-      const notice = 'Cartesia is unavailable, so I will use the device voice.';
-      setCaption(`${notice} ${text}`, source);
-      speak(`${notice} ${text}`, { interrupt: false });
-    },
-  );
+  cartesiaTts.speak(text, { interrupt }).catch((error) => {
+    if (error.name === 'AbortError' || listening) return;
+    // Just this sentence in the device voice; the next one tries Cartesia again.
+    console.warn('Cartesia could not say this sentence; using the device voice for it', error);
+    speak(text, { interrupt: false });
+  });
   return true;
 }
 
@@ -530,20 +501,23 @@ function loop(frameTime) {
   // letter (a fast move can hand the same person over to a new track).
   for (const e of events) {
     const letter = e.type === 'left' && e.track.state.person?.letter;
-    if (letter && !v.some((t) => t.state.person?.letter === letter)) faceRegistry.left(letter);
+    if (letter && !v.some((t) => t.state.person?.letter === letter)) {
+      faceRegistry.left(letter);
+      recentLeaves.push({ letter, box: e.track.box, at: now });
+    }
   }
+  recentLeaves = recentLeaves.filter((l) => now - l.at < REJOIN_MS);
   visible = v;
 
   for (const t of visible) {
     const s = t.state;
     const pose = matchPose(t.box, poses);
     s.cues = updateCues(s, { hands: matchHands(pose, hands, poses) }, now);
-    // 'side' | 'away' | 'unclear' when only their body shows where they are (face not readable).
-    s.view = t.det.view ?? null;
+    updateView(t, now);
     updateIdentity(t, now);
     const probs = s.probs || (emotionModel ? null : FALLBACK_PROBS);
     // No expression reading from a face we can't see; their last one is kept for when they turn back.
-    if (probs && !s.view) s.emotion = stabilize(s, describeEmotion(probs, t.det.blendshapes), now, EMOTION_HOLD_MS);
+    if (probs && !s.view && t.det.landmarks) s.emotion = stabilize(s, describeEmotion(probs, t.det.blendshapes), now, EMOTION_HOLD_MS);
   }
 
   scheduleEmotion(now);
@@ -555,6 +529,51 @@ function loop(frameTime) {
   }
   overlay.draw(visible.map(toOverlay));
   updateStatus(frameTime);
+}
+
+/**
+ * 'side' | 'away' | 'unclear' when only their body shows where they are (face not readable),
+ * else null. A new view must hold for VIEW_HOLD_MS before it's used, so a face the model
+ * catches only every other frame doesn't make the label flicker.
+ */
+function updateView(t, now) {
+  const s = t.state, next = t.det.view ?? null;
+  if (s.view === undefined || next === s.view) {
+    if (s.view === undefined) s.view = next;
+    s.viewNext = undefined;
+    return;
+  }
+  if (s.viewNext !== next) {
+    s.viewNext = next;
+    s.viewSince = now;
+  } else if (now - s.viewSince >= VIEW_HOLD_MS) {
+    s.view = next;
+    s.viewNext = undefined;
+  }
+}
+
+/**
+ * Without a face to compare, recognise someone by where they are: a person who vanished
+ * from about the same spot moments ago (usually they turned away, and the tracker lost
+ * them) is the same person, not someone new.
+ */
+let recentLeaves = [];
+function rejoinByPosition(t, now) {
+  const cx = (b) => b.x + b.w / 2, cy = (b) => b.y + b.h / 2;
+  const candidates = [
+    ...recentLeaves,
+    // Not seen this frame, but not yet counted as gone either.
+    ...tracker.all.filter((o) => o !== t && o.state.person && !visible.includes(o)).map((o) => ({ letter: o.state.person.letter, box: o.box, at: o.lastSeen })),
+  ].filter((c) => now - c.at < REJOIN_MS && !visible.some((o) => o !== t && o.state.person?.letter === c.letter));
+  let best = null, bestD = Infinity;
+  for (const c of candidates) {
+    const d = Math.hypot(cx(c.box) - cx(t.box), cy(c.box) - cy(t.box));
+    if (d < Math.max(c.box.w, t.box.w) * 2.5 && d < bestD) { best = c; bestD = d; }
+  }
+  if (!best) return null;
+  recentLeaves = recentLeaves.filter((l) => l.letter !== best.letter);
+  faceRegistry.rejoin(best.letter);
+  return { letter: best.letter, returning: true, resumed: true, score: null, runnerUp: null };
 }
 
 // Who is this? Takes face fingerprints (good views only) and, once one is ready
@@ -575,7 +594,7 @@ function updateIdentity(t, now) {
   }
   if (!s.person && (s.fingerprint || !faceId || now - t.firstSeen >= FACE_ID_WAIT_MS)) {
     const visibleLetters = visible.filter((o) => o !== t && o.state.person).map((o) => o.state.person.letter);
-    s.person = faceRegistry.identify(s.fingerprint ?? null, { visibleLetters });
+    s.person = (!s.fingerprint && rejoinByPosition(t, now)) || faceRegistry.identify(s.fingerprint ?? null, { visibleLetters });
     logIdentity(s.person, Boolean(s.fingerprint));
   }
 }
@@ -598,7 +617,7 @@ function scheduleEmotion(now) {
   if (!emotionModel || emotionModel.busy || !visible.length) return;
   const due = visible.filter((t) => {
     const s = t.state;
-    if (s.view) return false; // face not visible: nothing to read
+    if (s.view || !t.det.landmarks) return false; // face not visible: nothing to read
     const since = now - (s.emoAt ?? -Infinity);
     if (since < EMOTION_MIN_INTERVAL_MS) return false;
     return !s.probs || since >= EMOTION_REFRESH_MS || faceChange(s.emoBlend, t.det.blendshapes) >= EMOTION_CHANGE_THRESHOLD;

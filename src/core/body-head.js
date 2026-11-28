@@ -3,7 +3,9 @@
 import { POSE_LANDMARKS } from '../constants.js';
 
 const { NOSE, L_EAR, R_EAR, L_SH, R_SH } = POSE_LANDMARKS;
-const seen = (p, min = 0.5) => p && (p.visibility ?? 1) >= min;
+// Stricter than the face model's own bar: a body-only "person" with a vague head is
+// more often a false detection (a coat on a chair, a poster) than a real person.
+const seen = (p, min = 0.65) => p && (p.visibility ?? 1) >= min;
 
 /**
  * A head box from body landmarks, for someone whose face the face model can't read.
@@ -17,6 +19,8 @@ export function headFromPose(pose) {
   const noseSeen = seen(nose);
   if (!ears.length && !noseSeen) return null; // no head visible
   if (!seen(lSh) && !seen(rSh)) return null; // a body without shoulders is likely a false detection
+  // Facing the camera but no face found: only trust it with both shoulders clearly visible.
+  if (noseSeen && ears.length === 2 && !(seen(lSh) && seen(rSh))) return null;
 
   const head = [...ears, ...(noseSeen ? [nose] : [])];
   const cx = head.reduce((a, p) => a + p.x, 0) / head.length;

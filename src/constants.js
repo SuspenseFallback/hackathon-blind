@@ -56,6 +56,8 @@ export const TRACK_CONFIRM_MS = 300; // someone must be seen this long before th
 export const TRACK_LOST_MS = 900; // after this long out of view, a person has "gone" (lower = faster "has gone", but a brief turn-away may count as leaving)
 export const TRACK_GRACE_MS = 300; // a not-yet-confirmed face may flicker out this long without being dropped
 export const PERSON_LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'; // labels for Person A, B, C...
+export const VIEW_HOLD_MS = 800; // "side view" / "facing away" / face visible must hold this long before it changes (stops flicker)
+export const REJOIN_MS = 4000; // someone with no readable face who appears where a person just vanished is that same person, within this long
 
 // ---------------------------------------------------------------------------
 // * FACE RECOGNITION (SFace "face fingerprints", see FEATURES.faceRecognition)

@@ -141,3 +141,14 @@ test('announcer: no "has gone" for someone still on screen; resumed tracks stay 
   assert.equal(ann.tick([newT], [{ type: 'appeared', track: newT }, { type: 'left', track: oldT }], 5000), null);
   assert.equal(ann.tick([newT], [], 9000), null);
 });
+
+test('rejoin marks someone recognised by position as present again', async () => {
+  const { createFaceRegistry } = await import('../src/core/face-id.js');
+  const reg = createFaceRegistry({ matchThreshold: 0.45, margin: 0.08, maxSamples: 5 });
+  const a = reg.identify(null);
+  reg.left(a.letter);
+  assert.equal(reg.people[0].present, false);
+  reg.rejoin(a.letter);
+  assert.equal(reg.people[0].present, true);
+  assert.equal(reg.identify(null).letter, 'B', 'a new person still gets a new letter');
+});

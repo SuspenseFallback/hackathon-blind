@@ -147,5 +147,11 @@ export function createFaceRegistry({ matchThreshold, margin, maxSamples }) {
     if (p) p.present = false;
   }
 
-  return { identify, addSample, left, get people() { return people; } };
+  /** The same person picked up again by position (no face to compare): mark them here. */
+  function rejoin(letter) {
+    const p = people.find((x) => x.letter === letter && !x.retired);
+    if (p) p.present = true;
+  }
+
+  return { identify, addSample, left, rejoin, get people() { return people; } };
 }
