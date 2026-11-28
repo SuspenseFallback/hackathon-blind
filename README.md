@@ -58,7 +58,8 @@ Captions spoken from Gemini show a ☁ Gemini badge (on-device ones show On-devi
 
 ## Cartesia text-to-speech (optional)
 1. Add `CARTESIA_API_KEY` and `CARTESIA_VOICE_ID` to `.env`. Get an API key from Cartesia and choose a voice in the [Cartesia voice library](https://play.cartesia.ai/voices).
-2. Restart `npm run dev`. The Cartesia switch appears in the live-screen status bar when the server has both settings.
+2. Restart `npm run dev`. Every sentence is then spoken with Cartesia. If one sentence can't be fetched
+   (no connection, a server error), just that sentence uses the device's voice, so the app never goes silent.
 3. On Vercel, add the same settings as environment variables and redeploy.
 
 The key stays on the server; the browser requests generated audio through `/api/tts`.

@@ -6,7 +6,7 @@ function accessHeaders() {
 }
 
 export function createCartesiaTts({ playbackRate = 1 } = {}) {
-  const state = { available: false, error: null, pending: 0 };
+  const state = { available: true, error: null, pending: 0 }; // assumed set up until the server says otherwise
   let generation = 0;
   let queue = Promise.resolve();
   let activeController = null;
@@ -34,18 +34,24 @@ export function createCartesiaTts({ playbackRate = 1 } = {}) {
     audio.play().catch(() => {}); // only the tap matters; nothing to report if it fails
   }
 
+  /**
+   * Only a clear "not set up" from the server turns Cartesia off. A slow or failed
+   * check (weak phone signal) leaves it on: each sentence then tries Cartesia, and
+   * falls back to the device voice for that sentence only if it can't be fetched.
+   */
   async function checkAvailability() {
     try {
       const response = await fetch('/api/tts', {
         headers: accessHeaders(),
-        signal: AbortSignal.timeout(3000),
+        signal: AbortSignal.timeout(5000),
       });
-      if (!response.ok) throw new Error(`Cartesia setup check failed (HTTP ${response.status})`);
+      if (!response.ok) throw Object.assign(new Error(`Cartesia setup check failed (HTTP ${response.status})`), { status: response.status });
       const result = await response.json();
       state.available = Boolean(result.available);
       state.error = state.available ? null : new Error('Set CARTESIA_API_KEY and CARTESIA_VOICE_ID on the server');
     } catch (error) {
-      state.available = false;
+      // HTTP errors (no /api/tts route, wrong access code) are definite; network trouble isn't.
+      state.available = !error.status;
       state.error = error;
     }
     return state.available;
@@ -68,13 +74,20 @@ export function createCartesiaTts({ playbackRate = 1 } = {}) {
   async function synthesizeAndPlay(text, requestGeneration) {
     const controller = new AbortController();
     activeController = controller;
+    const request = () => fetch('/api/tts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...accessHeaders() },
+      body: JSON.stringify({ text }),
+      signal: controller.signal,
+    });
     try {
-      const response = await fetch('/api/tts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...accessHeaders() },
-        body: JSON.stringify({ text }),
-        signal: controller.signal,
-      });
+      let response;
+      try {
+        response = await request();
+      } catch (error) {
+        if (error.name === 'AbortError') throw error;
+        response = await request(); // one quick retry on a dropped connection
+      }
       if (!response.ok) {
         const result = await response.json().catch(() => ({}));
         throw new Error(result.error || `Cartesia TTS failed (HTTP ${response.status})`);

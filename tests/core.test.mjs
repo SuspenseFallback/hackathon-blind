@@ -392,6 +392,15 @@ test('someone turned to the side is introduced and described without a guessed e
   assert.equal(describePerson(away), 'is facing away');
 });
 
+test('a body facing the camera with no readable face needs both shoulders to count', () => {
+  const oneShoulder = body();
+  oneShoulder[12] = pt(0.58, 0.42, 0.2);
+  assert.equal(headFromPose(oneShoulder), null);
+  const sideOneShoulder = body({ rEar: 0.1 });
+  sideOneShoulder[12] = pt(0.58, 0.42, 0.2);
+  assert.equal(headFromPose(sideOneShoulder).view, 'side', 'side-on people often hide one shoulder');
+});
+
 // --- default 3 s batching and quick exits -------------------------------------
 import { ANNOUNCE_INTERVAL_MS, LEAVE_ANNOUNCE_DELAY_MS } from '../src/constants.js';
 
