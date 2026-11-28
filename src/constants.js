@@ -103,9 +103,10 @@ export const FALLBACK_PROBS = { anger: 0.05, contempt: 0.05, disgust: 0.05, fear
 // ---------------------------------------------------------------------------
 // * ANNOUNCEMENTS (what the app says, and when)
 // ---------------------------------------------------------------------------
-export const ANNOUNCE_COOLDOWN_MS = 1000; // minimum gap between the start of two automatic announcements (the app also always waits for speech to finish)
-export const EMOTION_UPDATE_INTERVAL_MS = 5000; // check each person's expression about this often; if it changed since last said, say it
-export const LEAVE_MAX_WAIT_MS = 30000; // "has gone" waits for a gap in speech, but is dropped if it's older than this
+// Automatic updates are batched: one every ANNOUNCE_INTERVAL_MS, covering everything that
+// changed since the last one (new people, new expressions, thumbs gestures, people who left).
+// Tapping the screen describes everyone right away and restarts this timer.
+export const ANNOUNCE_INTERVAL_MS = 10000;
 export const INTRO_WAIT_MS = 1500; // wait up to this long for a new person's expression before introducing them anyway
 
 export const GESTURE_CUES = ['thumbsUp', 'thumbsDown'];

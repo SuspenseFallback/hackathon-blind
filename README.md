@@ -1,4 +1,4 @@
-# Vibe Check
+# inSight
 
 Describes nearby people's facial expressions and clear thumbs-up/down gestures out loud, for blind and low-vision users.
 
@@ -37,8 +37,9 @@ Chrome will warn about the certificate: tap **Advanced → Proceed**. That's exp
 3. **MediaPipe Gesture Recognizer** (~7 fps) recognizes thumbs-up/down from visible hands.
 4. **HSEmotion `enet_b0_8_best_afew`** (ONNX Runtime Web, ~5 fps per face): 8 emotions
 5. `core/emotion-fusion.js` blends classifier + blendshapes and stabilizes expression labels.
-6. `core/tracker.js` keeps identities; `core/announcer.js` speaks only on changes (2.5s cooldown)
-7. Tap the live screen → spoken summary of everyone in view
+6. `core/tracker.js` keeps identities; `core/announcer.js` gathers changes (new people, expressions,
+   thumbs gestures, people leaving) and speaks them as one update, at most every 10 seconds
+7. Tap the live screen → spoken summary of everyone in view right away (and the 10-second timer restarts)
 
 ## Online mode (Gemini)
 1. Get a key at https://aistudio.google.com/apikey
@@ -46,7 +47,7 @@ Chrome will warn about the certificate: tap **Advanced → Proceed**. That's exp
 3. Restart `npm run dev`. The status bar shows `ONLINE · gemini-3.5-flash-lite`.
 
 The key stays on the server: the phone calls `/api/describe` (Vite middleware in dev,
-`api/describe.js` on Vercel), which calls Gemini. Gemini is used for **new people** and
+`api/describe.js` on Vercel), which calls Gemini. Gemini is used for **a new person** (when they are the only news in an update) and
 **tap-to-describe**; it gets the frame with Person A/B boxes drawn on it plus the on-device
 sentence as a draft. It is scoped to facial expressions and thumbs-up/down gestures. If it
 takes longer than 2.5s (4s for a tap) or fails, the on-device sentence is spoken instead.
