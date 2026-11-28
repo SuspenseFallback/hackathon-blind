@@ -38,8 +38,10 @@ Chrome will warn about the certificate: tap **Advanced → Proceed**. That's exp
 4. **HSEmotion `enet_b0_8_best_afew`** (ONNX Runtime Web, ~5 fps per face): 8 emotions
 5. `core/emotion-fusion.js` blends classifier + blendshapes and stabilizes expression labels.
 6. `core/tracker.js` keeps identities; `core/announcer.js` gathers changes (new people, expressions,
-   thumbs gestures, people leaving) and speaks them as one update, at most every 10 seconds
-7. Tap the live screen → spoken summary of everyone in view right away (and the 10-second timer restarts)
+   thumbs gestures, people leaving) and speaks them as one update, at most every 3 seconds
+   (`ANNOUNCE_INTERVAL_MS`). Someone who steps out and back in within ~2.4 s isn't mentioned
+   (`TRACK_LOST_MS` + `LEAVE_ANNOUNCE_DELAY_MS`)
+7. Tap the live screen → spoken summary of everyone in view right away (and the update timer restarts)
 
 ## Online mode (Gemini)
 1. Get a key at https://aistudio.google.com/apikey
