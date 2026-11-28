@@ -29,7 +29,7 @@ export async function recordQuestion({ maxMs = RECORD_MAX_MS, silenceMs = RECORD
   const proc = ctx.createScriptProcessor(4096, 1, 1);
   const chunks = [];
   const start = performance.now();
-  let noiseFloor = null, heardSpeech = false, lastLoud = 0;
+  const voice = createVoiceDetector({ maxMs, silenceMs, noSpeechMs });
 
   return new Promise((resolve) => {
     let done = false;
@@ -40,28 +40,71 @@ export async function recordQuestion({ maxMs = RECORD_MAX_MS, silenceMs = RECORD
       source.disconnect();
       stream.getTracks().forEach((t) => t.stop()); // release the microphone
       if (ownContext) ctx.close();
-      if (!heardSpeech) return resolve({ wav: null, heardSpeech: false, error: null });
-      resolve({ wav: encodeWav(downsample(concat(chunks), ctx.sampleRate, RECORD_SAMPLE_RATE), RECORD_SAMPLE_RATE), heardSpeech, error: null });
+      // Only a truly silent recording is dropped. Anything else goes to Gemini, which is far
+      // better at telling a quiet question from background noise than a loudness rule.
+      if (!voice.anySound) return resolve({ wav: null, heardSpeech: false, error: null });
+      const samples = normalize(downsample(concat(chunks), ctx.sampleRate, RECORD_SAMPLE_RATE));
+      resolve({ wav: encodeWav(samples, RECORD_SAMPLE_RATE), heardSpeech: voice.heardSpeech, error: null });
     };
 
     proc.onaudioprocess = (e) => {
       const data = e.inputBuffer.getChannelData(0);
       chunks.push(new Float32Array(data));
-      const now = performance.now();
       const rms = Math.sqrt(data.reduce((a, v) => a + v * v, 0) / data.length);
-      // Learn the room's background level in the first ~0.3s.
-      if (now - start < 300) noiseFloor = noiseFloor == null ? rms : Math.max(noiseFloor, rms);
-      const threshold = Math.max(0.012, (noiseFloor ?? 0.005) * 3);
-      if (rms > threshold) { heardSpeech = true; lastLoud = now; }
-      const elapsed = now - start;
-      if (elapsed > maxMs) finish();
-      else if (heardSpeech && now - lastLoud > silenceMs) finish(); // stopped talking
-      else if (!heardSpeech && elapsed > noSpeechMs) finish(); // never said anything
+      if (voice.push(rms, performance.now() - start) === 'done') finish();
     };
     source.connect(proc);
     proc.connect(ctx.destination); // required for onaudioprocess to fire (outputs silence)
     setTimeout(finish, maxMs + 500); // hard stop, in case audio processing stalls
   });
+}
+
+/**
+ * Decides when a spoken question has ended, from the loudness (RMS) of each audio chunk.
+ * push(rms, msSinceStart) returns 'continue' or 'done'.
+ *
+ * The room's background level is the QUIETEST moment so far (not the loudest): people
+ * start talking right after the beep, and a "loudest moment" would mistake their own
+ * voice (or the beep) for background noise, after which nothing counts as speech.
+ * Whenever a quieter moment turns up, everything recorded so far is checked again, so
+ * speech that started before any quiet moment is still recognised as speech.
+ */
+export function createVoiceDetector({ maxMs = RECORD_MAX_MS, silenceMs = RECORD_SILENCE_MS, noSpeechMs = RECORD_NO_SPEECH_MS } = {}) {
+  const SKIP_MS = 150; // ignore the start beep
+  const MIN_SPEECH = 0.008; // quietest level that can count as speech (phones' noise suppression is strong)
+  const MIN_SOUND = 0.002; // below this the microphone is effectively silent
+  const history = []; // [msSinceStart, rms]
+  let floor = Infinity, lastLoud = -1;
+  const state = {
+    heardSpeech: false,
+    anySound: false,
+    push(rms, t) {
+      if (t >= SKIP_MS) {
+        history.push([t, rms]);
+        if (rms > 0.0003) floor = Math.min(floor, rms); // not the microphone's start-up zeros
+        if (rms > MIN_SOUND) state.anySound = true;
+        const bar = Math.max(MIN_SPEECH, Number.isFinite(floor) ? floor * 2.5 : 0);
+        lastLoud = -1;
+        for (const [ht, hr] of history) if (hr > bar) lastLoud = ht;
+        state.heardSpeech = lastLoud >= 0;
+      }
+      if (t > maxMs) return 'done';
+      if (state.heardSpeech && t - lastLoud > silenceMs) return 'done'; // stopped talking
+      if (!state.heardSpeech && t > noSpeechMs) return 'done'; // never said anything
+      return 'continue';
+    },
+  };
+  return state;
+}
+
+/** Raises a quiet recording so its loudest point is near full scale (at most 16x louder). */
+export function normalize(samples) {
+  let peak = 0;
+  for (const v of samples) peak = Math.max(peak, Math.abs(v));
+  if (!peak) return samples;
+  const gain = Math.min(16, 0.9 / peak);
+  if (gain <= 1) return samples;
+  return samples.map((v) => v * gain);
 }
 
 function concat(chunks) {

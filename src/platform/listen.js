@@ -6,6 +6,11 @@ const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 
 export const canListen = Boolean(SR);
 
+/** All recognised words so far, in order (final and interim). */
+export function transcriptOf(results) {
+  return Array.from(results ?? []).map((r) => r[0]?.transcript ?? '').join(' ').replace(/\s+/g, ' ').trim();
+}
+
 let active = null;
 
 /**
@@ -26,11 +31,14 @@ export function listenOnce({ lang = navigator.language || 'en-US', maxMs = LISTE
     const rec = new SR();
     active = rec;
     rec.lang = lang;
-    rec.interimResults = false;
+    // Interim results too: if the recognizer stops before it finalises (common on
+    // Android, or at the time limit), the words it already heard are still used.
+    rec.interimResults = true;
     rec.maxAlternatives = 1;
     rec.continuous = false;
 
     let done = false;
+    let heard = ''; // everything recognised so far, final or not
     const finish = (text, error = null) => {
       if (done) return;
       done = true;
@@ -39,11 +47,15 @@ export function listenOnce({ lang = navigator.language || 'en-US', maxMs = LISTE
       try { rec.abort(); } catch {}
       resolve({ text: text || null, error });
     };
-    const hardStop = setTimeout(() => finish(null, null), maxMs);
+    const hardStop = setTimeout(() => finish(heard), maxMs);
 
-    rec.onresult = (e) => finish(e.results?.[0]?.[0]?.transcript?.trim());
-    rec.onerror = (e) => finish(null, e.error === 'no-speech' || e.error === 'aborted' ? null : e.error);
-    rec.onend = () => finish(null);
+    rec.onresult = (e) => {
+      heard = transcriptOf(e.results);
+      if (Array.from(e.results).some((r) => r.isFinal)) finish(heard);
+    };
+    // Even after an error or an early end, use what was heard (if anything).
+    rec.onerror = (e) => finish(heard, heard || e.error === 'no-speech' || e.error === 'aborted' ? null : e.error);
+    rec.onend = () => finish(heard);
     try {
       rec.start();
     } catch (e) {

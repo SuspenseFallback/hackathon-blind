@@ -146,8 +146,8 @@ export const DOUBLE_TAP_MS = 300; // two taps within this = pause; a single tap 
 // ---------------------------------------------------------------------------
 export const LISTEN_MAX_MS = 8000; // browser speech recognition gives up after this long
 export const RECORD_MAX_MS = 8000; // recorded questions: longest recording
-export const RECORD_SILENCE_MS = 1200; // recorded questions: stop after this much quiet once someone has spoken
-export const RECORD_NO_SPEECH_MS = 4000; // recorded questions: give up if nobody speaks within this
+export const RECORD_SILENCE_MS = 1500; // recorded questions: stop after this much quiet once someone has spoken (a short pause mid-question is fine)
+export const RECORD_NO_SPEECH_MS = 5000; // recorded questions: give up if nobody speaks within this
 export const RECORD_SAMPLE_RATE = 16000; // recorded audio quality in Hz (plenty for speech, keeps the upload small)
 
 // ---------------------------------------------------------------------------
