@@ -1,17 +1,19 @@
 // * imports
 
 import { answerOffline } from './core/offline-answer.js';
-import { keepScreenOn, startCamera } from './platform/camera.js';
+import { keepScreenOn, pauseCamera, startCamera } from './platform/camera.js';
+import { createCartesiaTts } from './platform/cartesia.js';
 import { createEmotionModel } from './platform/emotion.js';
+import { createFaceIdModel } from './platform/face-id.js';
 import { canListen, listenOnce } from './platform/listen.js';
 import { canRecord, recordQuestion } from './platform/recorder.js';
 import { beep, isSpeaking as isDeviceSpeaking, speak, stopSpeaking, unlockAudio, unlockSpeech, vibrate } from './platform/speech.js';
-import { createCartesiaTts } from './platform/cartesia.js';
 import { createVisionModels, detectPeople } from './platform/vision.js';
 
 import { createAnnouncer, positionOf, summarize } from './core/announcer.js';
 import { matchHands, matchPose, updateCues } from './core/cues.js';
 import { describeEmotion, smoothProbs, stabilize } from './core/emotion-fusion.js';
+import { createFaceRegistry } from './core/face-id.js';
 import { boxFromLandmarks } from './core/position.js';
 import { createTracker } from './core/tracker.js';
 import { captureLabeledFrame, createOnlineDescriber } from './platform/online.js';
@@ -23,8 +25,10 @@ import {
   CUE_LABELS, EMOTION_COLORS,
   EMOTION_HOLD_MS, EMOTION_MIN_INTERVAL_MS, FACE_FPS, FALLBACK_PROBS,
   FEATURES, INTRO_TIMEOUT_MS, LISTEN_END_TONE_HZ, LISTEN_START_TONE_HZ,
-  PERSON_LETTERS, QUESTION_TIMEOUT_MS,
-  SUMMARY_TIMEOUT_MS, VOICE,
+  FACE_ID_MARGIN, FACE_ID_MATCH_THRESHOLD, FACE_ID_MAX_SAMPLES, FACE_ID_SAMPLE_INTERVAL_MS, FACE_ID_WAIT_MS,
+  BODY_EVERY_N_FRAMES, IDLE_BODY_EVERY_N_FRAMES, EMOTION_REFRESH_MS, EMOTION_CHANGE_THRESHOLD,
+  QUESTION_TIMEOUT_MS,
+  SPEECH_BASE_MS, SPEECH_MS_PER_WORD, SUMMARY_TIMEOUT_MS, VOICE,
 } from './constants.js';
 
 
@@ -104,9 +108,10 @@ function setStartState(state, status, label) {
 
 let vision = null;
 let emotionModel = null;
+let faceId = null; // face fingerprint model (FEATURES.faceRecognition); null if off or failed to load
 let delegate = '';
 const online = createOnlineDescriber();
-const cartesiaTts = createCartesiaTts();
+const cartesiaTts = createCartesiaTts({ playbackRate: VOICE.rate });
 const cartesiaWasEnabled = localStorage.getItem('tts-provider') === 'cartesia';
 let cartesiaEnabled = false;
 cartesiaToggle.checked = false;
@@ -150,10 +155,17 @@ Promise.all([
     console.error('Emotion model failed; using blendshapes only', e);
     return null;
   }),
+  FEATURES.faceRecognition
+    ? createFaceIdModel().catch((e) => {
+        console.error('Face recognition model failed; everyone who appears gets a new letter', e);
+        return null;
+      })
+    : null,
 ])
-  .then(([v, em]) => {
+  .then(([v, em, fid]) => {
     vision = v;
     emotionModel = em;
+    faceId = fid;
     delegate = `${v.delegate}${em ? '' : ' · no emotion model'}`;
     setStartState('ready', 'Ready. Your camera will describe the people around you.');
     startScreen.disabled = false;
@@ -165,10 +177,11 @@ Promise.all([
 
 const overlay = createOverlay($('overlay'), video);
 const tracker = createTracker();
-const announcer = createAnnouncer({ varied: VOICE.varied });
-// Person A, B, C... while they're in view. Someone who leaves and comes back gets
-// a new letter (recognizing returning people could come later via face recognition).
-let nextLetter = 0;
+const announcer = createAnnouncer({ varied: VOICE.varied, concise: VOICE.concise });
+// Person A, B, C... With face recognition on, someone who leaves and comes back
+// gets their old letter back. Fingerprints live in memory only (never stored or sent).
+// (Named faceRegistry, not `faces`: the main loop has a local `faces` = detected faces.)
+const faceRegistry = createFaceRegistry({ matchThreshold: FACE_ID_MATCH_THRESHOLD, margin: FACE_ID_MARGIN, maxSamples: FACE_ID_MAX_SAMPLES });
 
 // * 2. Tap anywhere to start.
 startScreen.addEventListener('click', async () => {
@@ -207,6 +220,10 @@ let visible = [];
 let onlinePending = false;
 let listening = false;
 let listeningSince = 0;
+let questionInProgress = false;
+let questionCameraPaused = false;
+let questionFrame = null;
+let resumeQuestionCamera = null;
 
 // * 3a: Pause logic.
 
@@ -261,8 +278,34 @@ async function ask() {
   const useWebSpeech = canListen && !webSpeechBroken;
   if (!useWebSpeech && !canRecord) return say("Voice questions aren't supported in this browser.", { interrupt: true });
   // Safety net: if a previous listen somehow never finished, don't block forever.
-  if (listening && performance.now() - listeningSince < 12000) return;
+  if (questionInProgress || (listening && performance.now() - listeningSince < 12000)) return;
   stopAllSpeech(); // don't let it hear itself
+  const people = peopleForOnline();
+  questionFrame = video.videoWidth ? captureLabeledFrame(video, people) : null;
+  resumeQuestionCamera = pauseCamera(video);
+  questionCameraPaused = true;
+  questionInProgress = true;
+  updateStatus(performance.now(), true);
+  try {
+    await listenForQuestion(useWebSpeech);
+  } finally {
+    listening = false;
+    const resume = resumeQuestionCamera;
+    resumeQuestionCamera = null;
+    try {
+      await resume?.();
+    } catch (error) {
+      console.error('Could not resume camera after the question', error);
+      setCaption('Could not resume the camera. Please restart it.', 'offline');
+    }
+    questionCameraPaused = false;
+    questionInProgress = false;
+    questionFrame = null;
+    updateStatus(performance.now(), true);
+  }
+}
+
+async function listenForQuestion(useWebSpeech) {
   listening = true;
   vibrate(50);
   beep(LISTEN_START_TONE_HZ);
@@ -293,15 +336,17 @@ async function ask() {
   beep(LISTEN_END_TONE_HZ, 90);
   if (error) console.warn('Voice question error:', error);
   if (error === 'not-allowed') {
-    return say("I can't use the microphone. Please allow microphone access for this page.", { interrupt: true });
+    return await sayAndWait("I can't use the microphone. Please allow microphone access for this page.", { interrupt: true });
   }
-  if (error === 'no-microphone') return say("I can't find a microphone.", { interrupt: true });
-  if (error === 'network') return say('Voice questions need an internet connection.', { interrupt: true });
-  if (audio) return answerSpokenAudio(audio);
-  if (!question) return say("I didn't catch that. Hold the screen and try again.", { interrupt: true });
+  if (error === 'no-microphone') return await sayAndWait("I can't find a microphone.", { interrupt: true });
+  if (error === 'network') return await sayAndWait('Voice questions need an internet connection.', { interrupt: true });
+  if (audio) return await answerSpokenAudio(audio);
+  if (!question) return await sayAndWait("I didn't catch that. Hold the screen and try again.", { interrupt: true });
   setCaption(`“${question}”`);
   // On-device answer first; Gemini upgrades it when online.
-  speakSmart(answerOffline(question, visible), 'question', { interrupt: true, question });
+  await speakSmart(answerOffline(question, visible), 'question', {
+    interrupt: true, question, frameImage: questionFrame, waitUntilSpoken: true,
+  });
 }
 
 /** A recorded question: Gemini hears the audio and answers from the camera frame in one call. */
@@ -313,7 +358,7 @@ async function answerSpokenAudio(audio) {
   try {
     const people = peopleForOnline();
     res = await online.describe(
-      { kind: 'question', audio, draft: summarize(visible), people: withoutBoxes(people), image: captureLabeledFrame(video, people) },
+      { kind: 'question', audio, draft: summarize(visible), people: withoutBoxes(people), image: questionFrame || captureLabeledFrame(video, people) },
       QUESTION_TIMEOUT_MS + 2000, // audio takes a little longer to process
       { force: true, full: true }
     );
@@ -323,9 +368,9 @@ async function answerSpokenAudio(audio) {
     onlinePending = false;
   }
   if (paused) return;
-  if (!res?.text) return say("Sorry, I couldn't answer that right now.", { interrupt: true });
-  say(res.text, { interrupt: true, source: 'online' });
+  if (!res?.text) return await sayAndWait("Sorry, I couldn't answer that right now.", { interrupt: true });
   if (res.heard && !/unclear/i.test(res.heard)) setCaption(`“${res.heard}” — ${res.text}`);
+  await sayAndWait(res.text, { interrupt: true, source: 'online' });
 }
 
 
@@ -340,13 +385,21 @@ async function toggleOnline() {
   updateStatus(performance.now(), true);
 }
 
-/** source: 'online' (Gemini) | 'offline' (on-device), shown as a badge on the caption. */
+/**
+ * source: 'online' (Gemini) | 'offline' (on-device), shown as a badge on the caption.
+ * Returns false if nothing was said: while the user is asking a question, listening
+ * has priority over every message (no talking over them, and the mic mustn't hear us).
+ */
 function say(text, { interrupt = false, source = 'offline' } = {}) {
+  if (listening) return false;
   setCaption(text, source);
-  if (!cartesiaEnabled) return speak(text, { interrupt });
+  if (!cartesiaEnabled) {
+    speak(text, { interrupt });
+    return true; // said (speak() itself returns nothing; callers rely on true/false here)
+  }
   if (interrupt) stopSpeaking();
   cartesiaTts.speak(text, { interrupt }).catch((error) => {
-    if (error.name === 'AbortError' || !cartesiaEnabled) return;
+    if (error.name === 'AbortError' || !cartesiaEnabled || listening) return;
     console.error('Cartesia TTS failed; falling back to the device voice', error);
     cartesiaEnabled = false;
     cartesiaToggle.checked = false;
@@ -354,6 +407,26 @@ function say(text, { interrupt = false, source = 'offline' } = {}) {
     const notice = 'Cartesia is unavailable, so I will use the device voice.';
     setCaption(`${notice} ${text}`, source);
     speak(`${notice} ${text}`, { interrupt });
+  });
+  return true;
+}
+
+function sayAndWait(text, options) {
+  if (!say(text, options)) return Promise.resolve();
+  return waitForSpeech(text);
+}
+
+function waitForSpeech(text) {
+  return new Promise((resolve) => {
+    const deadline = performance.now() + Math.min(
+      60000,
+      SPEECH_BASE_MS + (text.split(/\s+/).length * SPEECH_MS_PER_WORD) / VOICE.rate + 10000,
+    );
+    const check = () => {
+      if (!isSpeaking() || performance.now() >= deadline) return resolve();
+      setTimeout(check, 100);
+    };
+    check();
   });
 }
 
@@ -376,10 +449,18 @@ const TIMEOUTS = { summary: SUMMARY_TIMEOUT_MS, question: QUESTION_TIMEOUT_MS, i
  * If Gemini is slower than the timeout, or fails, the draft is spoken instead.
  * kind: 'intro' | 'summary' | 'question'
  */
-async function speakSmart(draft, kind, { interrupt = false, focus, question } = {}) {
+async function speakSmart(draft, kind, { interrupt = false, focus, question, track, frameImage, waitUntilSpoken = false } = {}) {
   const userAsked = kind === 'summary' || kind === 'question';
+  // If a new-person intro gets blocked (the user started asking a question while it
+  // was waiting on Gemini), hand it back to the announcer so it's said later.
+  const requeueIfBlocked = (said) => {
+    if (!said && kind === 'intro' && track?.state.ann) track.state.ann.introduced = false;
+  };
   if (!online.usable() || (online.state.busy && !userAsked) || !video.videoWidth) {
-    return say(draft, { interrupt });
+    const said = say(draft, { interrupt });
+    requeueIfBlocked(said);
+    if (waitUntilSpoken && said) await waitForSpeech(draft);
+    return;
   }
   onlinePending = true;
   if (kind === 'summary') setCaption('Looking…');
@@ -387,7 +468,7 @@ async function speakSmart(draft, kind, { interrupt = false, focus, question } = 
   let text = null;
   try {
     const people = peopleForOnline();
-    const image = captureLabeledFrame(video, people);
+    const image = frameImage || captureLabeledFrame(video, people);
     text = await online.describe(
       { kind, draft, focus, question, people: withoutBoxes(people), image },
       TIMEOUTS[kind],
@@ -399,7 +480,10 @@ async function speakSmart(draft, kind, { interrupt = false, focus, question } = 
     onlinePending = false; // always reset, or announcements would stop for good
   }
   if (paused) return;
-  say(text ?? draft, { interrupt, source: text ? 'online' : 'offline' });
+  const spokenText = text ?? draft;
+  const said = say(spokenText, { interrupt, source: text ? 'online' : 'offline' });
+  requeueIfBlocked(said);
+  if (waitUntilSpoken && said) await waitForSpeech(spokenText);
 }
 
 /** Time that stands still while paused. */
@@ -411,26 +495,34 @@ const perf = { frames: 0, windowStart: performance.now(), faceMs: 0, emoMs: 0 };
 
 function loop(frameTime) {
   requestAnimationFrame(loop);
-  if (paused || frameTime - lastRun < 1000 / FACE_FPS || video.readyState < 2) return;
+  if (paused || questionCameraPaused || frameTime - lastRun < 1000 / FACE_FPS || video.readyState < 2) return;
   lastRun = frameTime;
   const now = clock();
   frameNo++;
 
   // Faces and poses (poses also associate hand gestures with a person)
   const t0 = performance.now();
-  const { faces, poses, hands } = detectPeople(vision, video, t0, { refreshBodies: frameNo % 2 === 0 });
+  // Body pose + hands less often when nobody is in view (nearby faces are still found every frame).
+  const bodyEvery = visible.length ? BODY_EVERY_N_FRAMES : IDLE_BODY_EVERY_N_FRAMES;
+  const { faces, poses, hands } = detectPeople(vision, video, t0, { refreshBodies: frameNo % bodyEvery === 0, hands: visible.length > 0 });
   perf.faceMs = perf.faceMs * 0.8 + (performance.now() - t0) * 0.2;
 
   const detections = faces.map((f) => ({ box: boxFromLandmarks(f.landmarks), ...f }));
 
   const { visible: v, events } = tracker.update(detections, now);
+  // A track ended. Only mark the person as gone if no other track on screen has their
+  // letter (a fast move can hand the same person over to a new track).
+  for (const e of events) {
+    const letter = e.type === 'left' && e.track.state.person?.letter;
+    if (letter && !v.some((t) => t.state.person?.letter === letter)) faceRegistry.left(letter);
+  }
   visible = v;
 
   for (const t of visible) {
     const s = t.state;
     const pose = matchPose(t.box, poses);
     s.cues = updateCues(s, { hands: matchHands(pose, hands, poses) }, now);
-    t.state.person ??= { letter: PERSON_LETTERS[nextLetter++ % PERSON_LETTERS.length] };
+    updateIdentity(t, now);
     const probs = s.probs || (emotionModel ? null : FALLBACK_PROBS);
     if (probs) s.emotion = stabilize(s, describeEmotion(probs, t.det.blendshapes), now, EMOTION_HOLD_MS);
   }
@@ -439,24 +531,79 @@ function loop(frameTime) {
 
   const text = announcer.tick(visible, events, now, { speaking: isSpeaking() || onlinePending || listening });
   if (text) {
-    if (announcer.lastKind === 'intro') speakSmart(text, 'intro', { focus: announcer.lastTrack?.state.person?.letter });
+    if (announcer.lastKind === 'intro') speakSmart(text, 'intro', { focus: announcer.lastTrack?.state.person?.letter, track: announcer.lastTrack });
     else say(text);
   }
   overlay.draw(visible.map(toOverlay));
   updateStatus(frameTime);
 }
 
-// Runs the emotion model on whichever person has waited longest.
+// Who is this? Takes face fingerprints (good views only) and, once one is ready
+// (or after FACE_ID_WAIT_MS), decides: someone seen before, or someone new.
+function updateIdentity(t, now) {
+  const s = t.state;
+  // Fingerprint until we know who this is, plus a few extra views to learn their face.
+  // After that, stop: more fingerprints wouldn't be used (this was ~30% of all model work).
+  const needsFingerprint = !s.person || (s.fpTaken ?? 0) < FACE_ID_MAX_SAMPLES;
+  if (faceId && needsFingerprint && now - (s.faceIdAt ?? -Infinity) >= FACE_ID_SAMPLE_INTERVAL_MS && !faceId.busy) {
+    s.faceIdAt = now;
+    faceId.embed(video, t.det.landmarks).then((r) => {
+      if (!r) return; // busy, or not a good enough view this time
+      s.fingerprint = r.embedding;
+      s.fpTaken = (s.fpTaken ?? 0) + 1;
+      if (s.person) faceRegistry.addSample(s.person.letter, r.embedding);
+    });
+  }
+  if (!s.person && (s.fingerprint || !faceId || now - t.firstSeen >= FACE_ID_WAIT_MS)) {
+    const visibleLetters = visible.filter((o) => o !== t && o.state.person).map((o) => o.state.person.letter);
+    s.person = faceRegistry.identify(s.fingerprint ?? null, { visibleLetters });
+    logIdentity(s.person, Boolean(s.fingerprint));
+  }
+}
+
+// Console log of every face-recognition decision, with scores, for tuning
+// FACE_ID_MATCH_THRESHOLD / FACE_ID_MARGIN on real faces (open the browser console).
+function logIdentity(p, hadFingerprint) {
+  const f = (x) => (x == null ? '-' : x.toFixed(2));
+  const what = !hadFingerprint ? 'new (no good view of the face yet)'
+    : p.resumed ? 'same person, new track (said nothing)'
+    : p.returning ? 'came back'
+    : 'new';
+  console.info(`[face-id] Person ${p.letter}: ${what} · best match ${f(p.score)} · runner-up ${f(p.runnerUp)} · threshold ${FACE_ID_MATCH_THRESHOLD}`);
+}
+
+// Runs the emotion model on whichever person has waited longest, but only if their
+// face has changed since the last reading (or it's been EMOTION_REFRESH_MS). A still
+// face doesn't need re-reading 5 times a second.
 function scheduleEmotion(now) {
   if (!emotionModel || emotionModel.busy || !visible.length) return;
-  const t = visible.reduce((a, b) => ((a.state.emoAt ?? 0) <= (b.state.emoAt ?? 0) ? a : b));
-  if (now - (t.state.emoAt ?? 0) < EMOTION_MIN_INTERVAL_MS) return;
+  const due = visible.filter((t) => {
+    const s = t.state;
+    const since = now - (s.emoAt ?? -Infinity);
+    if (since < EMOTION_MIN_INTERVAL_MS) return false;
+    return !s.probs || since >= EMOTION_REFRESH_MS || faceChange(s.emoBlend, t.det.blendshapes) >= EMOTION_CHANGE_THRESHOLD;
+  });
+  if (!due.length) return;
+  const t = due.reduce((a, b) => ((a.state.emoAt ?? 0) <= (b.state.emoAt ?? 0) ? a : b));
   t.state.emoAt = now;
+  t.state.emoBlend = t.det.blendshapes;
   emotionModel.classify(video, t.box).then((r) => {
     if (!r) return;
     smoothProbs(t.state, r.probs);
     perf.emoMs = perf.emoMs * 0.8 + r.ms * 0.2;
   });
+}
+
+// How much the expression-related face muscles moved between two readings (0..1 average).
+const EXPRESSION_SIGNALS = [
+  'mouthSmileLeft', 'mouthSmileRight', 'mouthFrownLeft', 'mouthFrownRight', 'browDownLeft', 'browDownRight',
+  'browInnerUp', 'jawOpen', 'eyeWideLeft', 'eyeWideRight', 'mouthPressLeft', 'mouthPressRight', 'noseSneerLeft', 'noseSneerRight',
+];
+function faceChange(a, b) {
+  if (!a || !b) return Infinity;
+  let sum = 0;
+  for (const k of EXPRESSION_SIGNALS) sum += Math.abs((a[k] ?? 0) - (b[k] ?? 0));
+  return sum / EXPRESSION_SIGNALS.length;
 }
 
 
@@ -476,7 +623,7 @@ function toOverlay(t) {
 
 /** live | paused | listening | thinking: drives the centre indicator and the dimmed video. */
 function syncState() {
-  const state = paused ? 'paused' : listening ? 'listening' : onlinePending ? 'thinking' : 'live';
+  const state = paused ? 'paused' : listening ? 'listening' : onlinePending || questionCameraPaused ? 'thinking' : 'live';
   if (liveScreen.dataset.state !== state) liveScreen.dataset.state = state;
 }
 
@@ -533,8 +680,9 @@ function updateStatus(frameTime, force = false) {
       : `${st.enabled ? '' : 'manual · '}${delegate}`;
     mode.dataset.online = isOnline;
     const live = $('st-live');
-    live.querySelector('.pill-text').textContent = paused ? 'Paused' : 'Live';
-    live.dataset.paused = paused;
+    const cameraStopped = paused || questionCameraPaused;
+    live.querySelector('.pill-text').textContent = cameraStopped ? 'Paused' : 'Live';
+    live.dataset.paused = cameraStopped;
     perf.frames = 0;
     perf.windowStart = frameTime;
   }

@@ -1,0 +1,61 @@
+<!doctype html>
+<!-- Dev-only: checks face fingerprints. Same person under changes (size, rotation,
+     brightness, position) should score high; two different people should score low. -->
+<html><body style="font:14px monospace;background:#111;color:#eee">
+<pre id="out">running…</pre>
+<div id="crops"></div>
+<script type="module">
+import { createVisionModels, detectPeople } from '/src/platform/vision.js';
+import { createFaceIdModel } from '/src/platform/face-id.js';
+import { cosine } from '/src/core/face-id.js';
+import { FACE_ID_MATCH_THRESHOLD } from '/src/constants.js';
+const out = document.getElementById('out');
+const log = (s) => (out.textContent += '\n' + s);
+const load = (src) => new Promise((r, j) => { const i = new Image(); i.onload = () => r(i); i.onerror = j; i.src = src; });
+try {
+  const [vision, faceId] = await Promise.all([createVisionModels(), createFaceIdModel()]);
+  const imgs = await Promise.all(['/dev/portrait.jpg', '/dev/business-person.png'].map(load));
+  let ts = 1;
+  // Draw a photo onto a 1280x720 "camera frame" with a given size, rotation, brightness, position.
+  function frame(img, { h = 600, rot = 0, bright = 1, cx = 0.5 } = {}) {
+    const c = document.createElement('canvas'); c.width = 1280; c.height = 720;
+    const x = c.getContext('2d');
+    x.fillStyle = '#777'; x.fillRect(0, 0, 1280, 720);
+    x.filter = `brightness(${bright})`;
+    const w = img.width * (h / img.height);
+    x.translate(1280 * cx, 720 - h / 2); x.rotate((rot * Math.PI) / 180);
+    x.drawImage(img, -w / 2, -h / 2, w, h);
+    return c;
+  }
+  async function fingerprint(c, label) {
+    const { faces } = detectPeople(vision, c, ts++); // the app's real detection (incl. head crops)
+    if (!faces.length) return log(`${label}: no face`), null;
+    const lm = faces[0].landmarks;
+    const view = faceId.checkView(c, lm);
+    const e = await faceId.embed(c, lm);
+    if (!e) return log(`${label}: skipped (${view.reason})`), null;
+    const copy = document.createElement('canvas'); copy.width = copy.height = 112;
+    copy.getContext('2d').drawImage(faceId.alignedCanvas, 0, 0); copy.title = label; copy.style.margin = '4px';
+    document.getElementById('crops').appendChild(copy);
+    return { label, e: e.embedding, ms: e.ms };
+  }
+  const variants = [
+    ['original', {}], ['smaller', { h: 380 }], ['rotated 10°', { rot: 10 }], ['darker', { bright: 0.6 }], ['shifted left', { cx: 0.3, h: 450 }],
+  ];
+  const people = [];
+  for (const [i, img] of imgs.entries()) {
+    const fps = [];
+    for (const [name, opts] of variants) { const f = await fingerprint(frame(img, opts), `P${i + 1} ${name}`); if (f) fps.push(f); }
+    people.push(fps);
+    log(`P${i + 1}: ${fps.length} fingerprints, ~${(fps.reduce((a, f) => a + f.ms, 0) / fps.length).toFixed(0)}ms each, ${fps[0]?.e.length} numbers`);
+  }
+  const same = [], diff = [];
+  for (const p of people) for (let a = 0; a < p.length; a++) for (let b = a + 1; b < p.length; b++) same.push(cosine(p[a].e, p[b].e));
+  for (const a of people[0]) for (const b of people[1]) diff.push(cosine(a.e, b.e));
+  const stat = (xs) => `min ${Math.min(...xs).toFixed(2)}, avg ${(xs.reduce((a, b) => a + b, 0) / xs.length).toFixed(2)}, max ${Math.max(...xs).toFixed(2)}`;
+  log(`\nsame person (${same.length} pairs):      ${stat(same)}`);
+  log(`different people (${diff.length} pairs): ${stat(diff)}`);
+  log(`match threshold: ${FACE_ID_MATCH_THRESHOLD} -> same above: ${same.filter((s) => s >= FACE_ID_MATCH_THRESHOLD).length}/${same.length}, different above: ${diff.filter((s) => s >= FACE_ID_MATCH_THRESHOLD).length}/${diff.length}`);
+  log('DONE');
+} catch (e) { log('ERROR ' + e.stack); }
+</script></body></html>

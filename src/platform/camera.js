@@ -16,6 +16,21 @@ export async function startCamera(video) {
   return stream;
 }
 
+export function pauseCamera(video) {
+  const tracks = video.srcObject?.getVideoTracks() ?? [];
+  const enabled = tracks.map((track) => track.enabled);
+  video.pause();
+  for (const track of tracks) track.enabled = false;
+
+  let resumed = false;
+  return async () => {
+    if (resumed) return;
+    resumed = true;
+    tracks.forEach((track, i) => { track.enabled = enabled[i]; });
+    await video.play();
+  };
+}
+
 let wakeLock = null;
 export async function keepScreenOn() {
   try {

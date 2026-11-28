@@ -1,0 +1,86 @@
+<!doctype html>
+<!-- Dev-only: plays a scene through the real pipeline (detection, face model,
+     tracker, face registry, announcer) to check "Person A is back".
+     Scene: A appears -> A leaves -> A comes back (different size/position) -> B appears. -->
+<html><body style="font:14px monospace;background:#111;color:#eee">
+<pre id="out">running…</pre>
+<script type="module">
+import { createVisionModels, detectPeople } from '/src/platform/vision.js';
+import { createFaceIdModel } from '/src/platform/face-id.js';
+import { createFaceRegistry } from '/src/core/face-id.js';
+import { createTracker } from '/src/core/tracker.js';
+import { createAnnouncer } from '/src/core/announcer.js';
+import { boxFromLandmarks } from '/src/core/position.js';
+import * as C from '/src/constants.js';
+const out = document.getElementById('out');
+const log = (s) => (out.textContent += '\n' + s);
+const load = (src) => new Promise((r, j) => { const i = new Image(); i.onload = () => r(i); i.onerror = j; i.src = src; });
+try {
+  const [vision, faceId] = await Promise.all([createVisionModels(), createFaceIdModel()]);
+  const [imgA, imgB] = await Promise.all(['/dev/portrait.jpg', '/dev/business-person.png'].map(load));
+  const cam = document.createElement('canvas'); cam.width = 1280; cam.height = 720;
+  const ctx = cam.getContext('2d');
+  const show = (img, h = 600, cx = 0.5) => {
+    ctx.fillStyle = '#777'; ctx.fillRect(0, 0, 1280, 720);
+    if (img) { const w = img.width * (h / img.height); ctx.drawImage(img, 1280 * cx - w / 2, 720 - h, w, h); }
+  };
+  const tracker = createTracker();
+  const announcer = createAnnouncer();
+  const faces = createFaceRegistry({ matchThreshold: C.FACE_ID_MATCH_THRESHOLD, margin: C.FACE_ID_MARGIN, maxSamples: C.FACE_ID_MAX_SAMPLES });
+  // Same identity steps as main.js updateIdentity().
+  function updateIdentity(t, now) {
+    const s = t.state;
+    if (now - (s.faceIdAt ?? -Infinity) >= C.FACE_ID_SAMPLE_INTERVAL_MS && !faceId.busy) {
+      s.faceIdAt = now;
+      faceId.embed(cam, t.det.landmarks).then((r) => {
+        if (!r) return;
+        s.fingerprint = r.embedding;
+        if (s.person) faces.addSample(s.person.letter, r.embedding);
+      });
+    }
+    if (!s.person && (s.fingerprint || now - t.firstSeen >= C.FACE_ID_WAIT_MS)) {
+      const visibleLetters = current.filter((o) => o !== t && o.state.person).map((o) => o.state.person.letter);
+      s.person = faces.identify(s.fingerprint ?? null, { visibleLetters });
+      log(`  [face-id] Person ${s.person.letter}: ${s.person.resumed ? 'same person, new track' : s.person.returning ? 'came back' : 'new'} (best ${s.person.score?.toFixed(2) ?? '-'}, runner-up ${s.person.runnerUp?.toFixed(2) ?? '-'})`);
+    }
+  }
+  let current = [];
+  let ts = 1;
+  async function run(label, img, ms, h, cx) {
+    show(img, h, cx);
+    log(`\n[${label}]`);
+    const end = performance.now() + ms;
+    while (performance.now() < end) {
+      const now = performance.now();
+      const { faces: f } = detectPeople(vision, cam, ts++);
+      const { visible, events } = tracker.update(f.map((x) => ({ box: boxFromLandmarks(x.landmarks), ...x })), now);
+      for (const e of events) {
+        const letter = e.type === 'left' && e.track.state.person?.letter;
+        if (letter && !visible.some((t) => t.state.person?.letter === letter)) faces.left(letter);
+      }
+      current = visible;
+      for (const t of visible) { updateIdentity(t, now); t.state.emotion ??= { key: 'neutral', phrase: 'calm' }; t.state.cues ??= {}; }
+      const text = announcer.tick(visible, events, now, {});
+      if (text) log(`  says: "${text}"` + (announcer.lastTrack?.state.person?.score ? `  (match score ${announcer.lastTrack.state.person.score.toFixed(2)})` : ''));
+      await new Promise((r) => setTimeout(r, 66));
+    }
+  }
+  const sceneParam = new URLSearchParams(location.search).get('scene');
+  if (sceneParam === 'jump') {
+    // Same person, never leaves, but moves fast (leaning / shifting in a chair).
+    await run('Person 1 sits on the left', imgA, 4000, 500, 0.3);
+    await run('Person 1 quickly moves to the right (still in view)', imgA, 4000, 500, 0.7);
+    await run('Person 1 quickly moves back', imgA, 4000, 500, 0.3);
+    log('\nregistry: ' + faces.people.map((p) => `${p.letter}(${p.samples} views, ${p.present ? 'present' : 'gone'})`).join(', '));
+    log('DONE');
+    throw 'stop';
+  }
+  await run('Person 1 walks in', imgA, 4000, 600, 0.5);
+  await run('Person 1 leaves', null, 3500);
+  await run('Person 1 comes back, smaller and on the left', imgA, 4000, 420, 0.3);
+  await run('Person 1 leaves again', null, 3500);
+  await run('Someone else walks in', imgB, 4000, 600, 0.6);
+  log('\nregistry: ' + faces.people.map((p) => `${p.letter}(${p.samples} views)`).join(', '));
+  log('DONE');
+} catch (e) { if (e !== 'stop') log('ERROR ' + e.stack); }
+</script></body></html>

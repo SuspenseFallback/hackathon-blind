@@ -14,6 +14,9 @@ const MODELS = {
   'gesture_recognizer.task':
     'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task',
   // HSEmotion / EmotiEffLib (AffectNet, 8 emotions, 224x224 input)
+  // SFace face recognition (OpenCV Zoo, Apache 2.0): face "fingerprints", int8 (~10MB)
+  'face_recognition_sface_2021dec_int8.onnx':
+    'https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/face_recognition_sface/face_recognition_sface_2021dec_int8.onnx',
   'enet_b0_8_best_afew.onnx':
     'https://github.com/sb-ai-lab/EmotiEffLib/raw/main/models/affectnet_emotions/onnx/enet_b0_8_best_afew.onnx',
 };

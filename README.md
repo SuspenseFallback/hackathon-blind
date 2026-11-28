@@ -67,8 +67,19 @@ built-in voice.
 ## Feature switches
 `src/constants.js` holds every setting (feature switches, timings, limits), each with a short explanation. Feature switches:
 - `voiceQuestions`: hold the screen (or press Q) and ask about expressions or thumbs-up/down.
+  The camera freezes while listening and stays paused until the answer finishes speaking.
   Gemini answers from the frame; offline, an on-device answer (`core/offline-answer.js`).
 
+
+## Face recognition (`FEATURES.faceRecognition`)
+Recognises someone who leaves and comes back ("Person A is back"). Fully on-device:
+MediaPipe's face points line the face up (eyes, nose, mouth), then **SFace** (OpenCV Zoo,
+Apache 2.0, int8, ~10MB) turns it into a 128-number fingerprint (`platform/face-id.js`).
+Matching (`core/face-id.js`) only compares against people who have left, needs a clear
+best match (`FACE_ID_MATCH_THRESHOLD`, `FACE_ID_MARGIN`), and otherwise treats the person
+as new. Only good views count (close enough, facing the camera). Fingerprints are kept in
+memory only, never sent anywhere, and forgotten when the app closes.
+Test page: `/dev/face-id-test.html`.
 
 ## Controls
 | Gesture | Keyboard | Action |
