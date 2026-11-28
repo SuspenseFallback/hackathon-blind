@@ -108,6 +108,9 @@ export const FALLBACK_PROBS = { anger: 0.05, contempt: 0.05, disgust: 0.05, fear
 // changed since the last one (new people, new expressions, thumbs gestures, people who left).
 // Tapping the screen describes everyone right away and restarts this timer.
 export const ANNOUNCE_INTERVAL_MS = 3000;
+// "Person A left" is only said once they've been gone this much longer (on top of
+// TRACK_LOST_MS). If they come back sooner, nothing is said at all: no "left", no "is back".
+export const LEAVE_ANNOUNCE_DELAY_MS = 1500;
 export const INTRO_WAIT_MS = 1500; // wait up to this long for a new person's expression before introducing them anyway
 
 export const GESTURE_CUES = ['thumbsUp', 'thumbsDown'];
@@ -152,6 +155,7 @@ export const RECORD_SAMPLE_RATE = 16000; // recorded audio quality in Hz (plenty
 export const INTRO_TIMEOUT_MS = 1500; // introducing a new person (if Gemini is slower, the on-device intro is said instead)
 export const SUMMARY_TIMEOUT_MS = 4000; // tap to describe (the user asked, so a longer wait is OK)
 export const QUESTION_TIMEOUT_MS = 5000; // voice question (recorded audio questions get +2s)
+export const CAMERA_RESUME_TIMEOUT_MS = 1000; // after a question, carry on watching even if the camera is slow to restart
 export const FRAME_MAX_SIZE = 512; // longest side, in pixels, of the camera image sent to Gemini (small = fast upload)
 export const FRAME_JPEG_QUALITY = 0.7; // JPEG quality of that image (0..1)
 export const HEALTH_TIMEOUT_MS = 3000; // how long to wait when checking whether online mode is available

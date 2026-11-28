@@ -8,7 +8,7 @@ import { createVisionModels, blendshapeMap } from '/src/platform/vision.js';
 import { createEmotionModel } from '/src/platform/emotion.js';
 import { boxFromLandmarks } from '/src/core/position.js';
 import { describeEmotion } from '/src/core/emotion-fusion.js';
-import { headYaw } from '/src/core/cues.js';
+import { fivePoints, headTurn } from '/src/core/face-id.js'; // (cues.js no longer has headYaw)
 
 const out = document.getElementById('out');
 const log = (s) => (out.textContent += '\n' + s);
@@ -32,7 +32,7 @@ try {
       const top = Object.entries(r2.probs).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => `${k} ${(v * 100).toFixed(0)}%`).join(', ');
       const d = describeEmotion(r2.probs, bs);
       log(`  box=${JSON.stringify(Object.fromEntries(Object.entries(box).map(([k, v]) => [k, +v.toFixed(2)])))}`);
-      log(`  smile=${(((bs.mouthSmileLeft + bs.mouthSmileRight) / 2)).toFixed(2)} yaw=${headYaw(f.faceLandmarks[i]).toFixed(2)}`);
+      log(`  smile=${(((bs.mouthSmileLeft + bs.mouthSmileRight) / 2)).toFixed(2)} head turn=${headTurn(fivePoints(f.faceLandmarks[i], img.naturalWidth, img.naturalHeight)).toFixed(2)}`);
       log(`  emotion model: ${top}  (first ${r1.ms.toFixed(0)}ms, warm ${r2.ms.toFixed(0)}ms)`);
       log(`  fused: ${d.key} -> "${d.phrase}" (${(d.confidence * 100).toFixed(0)}%)`);
     }
