@@ -35,7 +35,72 @@ const startScreen = $('start-screen');
 const liveScreen = $('live-screen');
 const video = $('video');
 const caption = $('caption');
+const captionCard = $('caption-card');
+const startStatus = $('start-status');
+const peopleList = $('people');
 const cartesiaToggle = $('tts-toggle');
+const cartesiaControl = $('tts-control');
+
+// * Gesture guide: shown on the start screen and as a legend on the live screen.
+const ICONS = {
+  tap: '<circle cx="12" cy="12" r="4.5" fill="currentColor"/>',
+  hold: '<circle cx="12" cy="12" r="3.5" fill="currentColor"/><path d="M12 4a8 8 0 1 1-8 8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+  double: '<circle cx="12" cy="12" r="3" fill="currentColor"/><circle cx="12" cy="12" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="1.5" opacity=".55"/>',
+  two: '<circle cx="8" cy="12" r="3.6" fill="currentColor"/><circle cx="16.5" cy="12" r="3.6" fill="currentColor"/>',
+};
+const GESTURES = FEATURES.voiceQuestions
+  ? [
+      { icon: 'tap', name: 'Tap', action: 'Describe everyone', key: 'Space' },
+      { icon: 'hold', name: 'Hold', action: 'Ask a question', key: 'Q' },
+      { icon: 'double', name: 'Double tap', action: 'Pause / resume', key: 'P' },
+      { icon: 'two', name: 'Two fingers', action: 'Online / offline', key: 'O' },
+    ]
+  : [
+      { icon: 'tap', name: 'Tap', action: 'Describe everyone', key: 'Space' },
+      { icon: 'hold', name: 'Hold', action: 'Pause / resume', key: 'P' },
+      { icon: 'two', name: 'Two fingers', action: 'Online / offline', key: 'O' },
+    ];
+
+function renderGestures(container, tag) {
+  container.style.setProperty('--n', GESTURES.length); // CSS may still narrow it (--cols) on small screens
+  container.replaceChildren(...GESTURES.map((g) => {
+    const item = document.createElement(tag);
+    item.className = 'g-item';
+    item.innerHTML =
+      `<span class="g-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22">${ICONS[g.icon]}</svg></span>` +
+      `<span class="g-text"><span class="g-name"></span><span class="g-act"></span></span>` +
+      `<kbd class="g-key" aria-hidden="true"></kbd>`;
+    item.querySelector('.g-name').textContent = g.name;
+    item.querySelector('.g-act').textContent = g.action;
+    item.querySelector('.g-key').textContent = g.key;
+    return item;
+  }));
+}
+renderGestures($('start-guide'), 'span'); // spans: content inside a <button> must be phrasing content
+renderGestures($('legend'), 'li');
+
+/** Updates the caption text, its source badge (on-device / Gemini) and replays its entrance. */
+function setCaption(text, source) {
+  caption.textContent = text;
+  if (source) {
+    caption.dataset.source = source;
+    captionCard.dataset.source = source;
+  }
+  caption.classList.remove('changed');
+  void caption.offsetWidth; // restart the animation
+  caption.classList.add('changed');
+}
+
+/** loading | ready | error. The accessible name tells screen-reader users what a tap will do. */
+function setStartState(state, status, label) {
+  startScreen.dataset.state = state;
+  startStatus.textContent = status;
+  startScreen.setAttribute('aria-label', label ?? {
+    loading: 'Vibe Check is loading. Please wait.',
+    ready: 'Start Vibe Check. Tap anywhere to hear the people around you.',
+    error: 'Vibe Check could not start.',
+  }[state]);
+}
 
 let vision = null;
 let emotionModel = null;
@@ -47,6 +112,7 @@ let cartesiaEnabled = false;
 cartesiaToggle.checked = false;
 cartesiaTts.checkAvailability().then((available) => {
   cartesiaToggle.disabled = !available;
+  cartesiaControl.hidden = !available; // the switch only appears when the server has Cartesia set up
   cartesiaToggle.title = available ? 'Use Cartesia-generated speech' : cartesiaTts.state.error?.message || 'Cartesia is unavailable';
   if (available && cartesiaWasEnabled) {
     cartesiaEnabled = true;
@@ -61,8 +127,7 @@ cartesiaToggle.addEventListener('change', () => {
   localStorage.setItem('tts-provider', cartesiaEnabled ? 'cartesia' : 'device');
   stopAllSpeech();
   const message = cartesiaEnabled ? 'Cartesia voice enabled.' : 'Device voice enabled.';
-  caption.textContent = message;
-  caption.dataset.source = 'offline';
+  setCaption(message, 'offline');
   announcer.markSpoken(clock());
   speak(message, { interrupt: true });
 });
@@ -91,12 +156,12 @@ Promise.all([
     vision = v;
     emotionModel = em;
     delegate = `${v.delegate}${em ? '' : ' · no emotion model'}`;
-    $('start-status').textContent = 'Ready. Your camera will describe the people around you.';
+    setStartState('ready', 'Ready. Your camera will describe the people around you.');
     startScreen.disabled = false;
   })
   .catch((e) => {
     console.error(e);
-    $('start-status').textContent = `Could not load the models: ${e.message}`;
+    setStartState('error', `Could not load the models: ${e.message}`);
   });
 
 const overlay = createOverlay($('overlay'), video);
@@ -115,7 +180,7 @@ startScreen.addEventListener('click', async () => {
   try {
     await startCamera(video);
   } catch (e) {
-    $('start-status').textContent = `Camera error: ${e.message}`;
+    setStartState('error', `Camera error: ${e.message}`, 'Vibe Check could not open the camera. Tap anywhere to try again.');
     speak('I could not open the camera.');
     return;
   }
@@ -123,6 +188,7 @@ startScreen.addEventListener('click', async () => {
   online.warmUp();
   startScreen.classList.add('hidden');
   liveScreen.classList.remove('hidden');
+  liveScreen.focus(); // keyboard and screen-reader focus move to the live view
   overlay.resize();
   say(
     FEATURES.voiceQuestions
@@ -174,6 +240,7 @@ installGestures({
 });
 
 const resumeHint = () => (VOICE_QUESTIONS ? 'Paused. Double tap to resume.' : 'Paused. Hold the screen to resume.');
+$('paused-text').textContent = VOICE_QUESTIONS ? 'Paused · double tap to resume' : 'Paused · hold to resume';
 
 function describeNow() {
   vibrate(30);
@@ -197,9 +264,9 @@ async function ask() {
   listening = true;
   vibrate(50);
   beep(LISTEN_START_TONE_HZ);
-  caption.textContent = 'Listening…';
-  caption.dataset.source = 'offline';
+  setCaption('Listening…', 'offline');
   listeningSince = performance.now();
+  syncState();
   let question = null, audio = null, error = null;
   try {
     if (useWebSpeech) {
@@ -219,6 +286,7 @@ async function ask() {
     }
   } finally {
     listening = false; // always reset, or every later "hold to ask" would be ignored
+    syncState();
   }
   beep(LISTEN_END_TONE_HZ, 90);
   if (error) console.warn('Voice question error:', error);
@@ -229,15 +297,16 @@ async function ask() {
   if (error === 'network') return say('Voice questions need an internet connection.', { interrupt: true });
   if (audio) return answerSpokenAudio(audio);
   if (!question) return say("I didn't catch that. Hold the screen and try again.", { interrupt: true });
-  caption.textContent = `“${question}”`;
+  setCaption(`“${question}”`);
   // On-device answer first; Gemini upgrades it when online.
   speakSmart(answerOffline(question, visible), 'question', { interrupt: true, question });
 }
 
 /** A recorded question: Gemini hears the audio and answers from the camera frame in one call. */
 async function answerSpokenAudio(audio) {
-  caption.textContent = 'Thinking…';
+  setCaption('Thinking…');
   onlinePending = true;
+  syncState();
   let res = null;
   try {
     const people = peopleForOnline();
@@ -254,7 +323,7 @@ async function answerSpokenAudio(audio) {
   if (paused) return;
   if (!res?.text) return say("Sorry, I couldn't answer that right now.", { interrupt: true });
   say(res.text, { interrupt: true, source: 'online' });
-  if (res.heard && !/unclear/i.test(res.heard)) caption.textContent = `“${res.heard}” — ${res.text}`;
+  if (res.heard && !/unclear/i.test(res.heard)) setCaption(`“${res.heard}” — ${res.text}`);
 }
 
 
@@ -271,8 +340,7 @@ async function toggleOnline() {
 
 /** source: 'online' (Gemini) | 'offline' (on-device), shown as a badge on the caption. */
 function say(text, { interrupt = false, source = 'offline' } = {}) {
-  caption.textContent = text;
-  caption.dataset.source = source;
+  setCaption(text, source);
   announcer.markSpoken(clock());
   if (!cartesiaEnabled) return speak(text, { interrupt });
   if (interrupt) stopSpeaking();
@@ -283,8 +351,7 @@ function say(text, { interrupt = false, source = 'offline' } = {}) {
     cartesiaToggle.checked = false;
     localStorage.setItem('tts-provider', 'device');
     const notice = 'Cartesia is unavailable, so I will use the device voice.';
-    caption.textContent = `${notice} ${text}`;
-    caption.dataset.source = source;
+    setCaption(`${notice} ${text}`, source);
     speak(`${notice} ${text}`, { interrupt });
   });
 }
@@ -314,7 +381,8 @@ async function speakSmart(draft, kind, { interrupt = false, focus, question } = 
     return say(draft, { interrupt });
   }
   onlinePending = true;
-  if (kind === 'summary') caption.textContent = 'Looking…';
+  if (kind === 'summary') setCaption('Looking…');
+  syncState();
   let text = null;
   try {
     const people = peopleForOnline();
@@ -391,19 +459,64 @@ function scheduleEmotion(now) {
 }
 
 
+const CUE_ICONS = { thumbsUp: '👍', thumbsDown: '👎' };
+const activeCues = (t) => Object.entries(t.state.cues || {}).filter(([k, on]) => on && CUE_LABELS[k]).map(([k]) => k);
+
 function toOverlay(t) {
   const emo = t.state.emotion;
-  const cues = Object.entries(t.state.cues || {}).filter(([k, on]) => on && CUE_LABELS[k]);
   return {
     box: t.box,
     color: EMOTION_COLORS[emo?.key] || '#cbd5e1',
-    label: `${t.state.person?.letter ?? '?'} · ${emo ? `${emo.label} ${Math.round(emo.confidence * 100)}%` : '…'}`,
-    sub: cues.map(([k]) => CUE_LABELS[k]).join(' · '),
+    letter: t.state.person?.letter ?? '?',
+    label: emo ? `${emo.label} ${Math.round(emo.confidence * 100)}%` : '…',
+    sub: activeCues(t).map((k) => `${CUE_ICONS[k] ?? ''} ${CUE_LABELS[k]}`.trim()).join('  ·  '),
   };
+}
+
+/** live | paused | listening | thinking: drives the centre indicator and the dimmed video. */
+function syncState() {
+  const state = paused ? 'paused' : listening ? 'listening' : onlinePending ? 'thinking' : 'live';
+  if (liveScreen.dataset.state !== state) liveScreen.dataset.state = state;
+}
+
+// One chip per person, left to right as they stand. Rebuilt only when something changes.
+let peopleKey = null;
+function renderPeople() {
+  const people = [...visible].sort((a, b) => a.box.x + a.box.w / 2 - (b.box.x + b.box.w / 2));
+  const key = people.map((t) => `${t.state.person?.letter}:${t.state.emotion?.key}:${activeCues(t).join(',')}`).join('|');
+  if (key === peopleKey) return;
+  peopleKey = key;
+  if (!people.length) {
+    const li = document.createElement('li');
+    li.className = 'person person-empty';
+    li.textContent = 'No one in view yet';
+    return peopleList.replaceChildren(li);
+  }
+  peopleList.replaceChildren(...people.map((t) => {
+    const emo = t.state.emotion;
+    const li = document.createElement('li');
+    li.className = 'person';
+    li.style.setProperty('--c', EMOTION_COLORS[emo?.key] || '#cbd5e1');
+    const letter = t.state.person?.letter ?? '?';
+    li.innerHTML =
+      `<span class="sr-only">Person ${letter}:</span><span class="person-letter" aria-hidden="true">${letter}</span>` +
+      '<span class="person-emo"></span>';
+    li.querySelector('.person-emo').textContent = emo ? emo.label : 'Reading…';
+    for (const k of activeCues(t)) {
+      const cue = document.createElement('span');
+      cue.className = 'person-cue';
+      cue.innerHTML = `<span aria-hidden="true">${CUE_ICONS[k] ?? ''}</span> `;
+      cue.append(CUE_LABELS[k]);
+      li.append(cue);
+    }
+    return li;
+  }));
 }
 
 function updateStatus(frameTime, force = false) {
   perf.frames++;
+  syncState();
+  renderPeople();
   $('st-faces').textContent = `${visible.length} ${visible.length === 1 ? 'person' : 'people'}`;
   if (force || frameTime - perf.windowStart >= 1000) {
     // Busy flags: while any is on, automatic announcements wait. Shown for debugging.
@@ -413,12 +526,13 @@ function updateStatus(frameTime, force = false) {
     const st = online.state;
     const isOnline = st.enabled && st.available;
     const mode = $('st-mode');
-    mode.textContent = isOnline
-      ? `ONLINE · ${st.model}${st.lastMs ? ` · ${(st.lastMs / 1000).toFixed(1)}s` : ''}`
-      : `OFFLINE${st.enabled ? '' : ' (manual)'} · ${delegate}`;
+    mode.querySelector('.mode-name').textContent = isOnline ? 'Online' : 'Offline';
+    mode.querySelector('.mode-detail').textContent = isOnline
+      ? `${st.model ?? 'Gemini'}${st.lastMs ? ` · ${(st.lastMs / 1000).toFixed(1)}s` : ''}`
+      : `${st.enabled ? '' : 'manual · '}${delegate}`;
     mode.dataset.online = isOnline;
     const live = $('st-live');
-    live.textContent = paused ? '❚❚ PAUSED' : '● LIVE';
+    live.querySelector('.pill-text').textContent = paused ? 'Paused' : 'Live';
     live.dataset.paused = paused;
     perf.frames = 0;
     perf.windowStart = frameTime;
