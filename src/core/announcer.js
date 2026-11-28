@@ -5,7 +5,7 @@ import { horizontalZone, distanceBand, zonePhrase } from './position.js';
 import { pick, numberWord } from './phrasing.js';
 import {
   GESTURE_CUES, ORDINALS,
-  ANNOUNCE_COOLDOWN_MS, PERSON_COOLDOWN_MS, INTRO_WAIT_MS,
+  ANNOUNCE_COOLDOWN_MS, EMOTION_UPDATE_INTERVAL_MS, LEAVE_MAX_WAIT_MS, INTRO_WAIT_MS,
 } from '../constants.js';
 
 
@@ -84,11 +84,16 @@ export function summarize(visible, { varied = false } = {}) {
   return `${count} ${parts.join(' ')}`;
 }
 
-export function createAnnouncer({ cooldownMs = ANNOUNCE_COOLDOWN_MS, personCooldownMs = PERSON_COOLDOWN_MS, introWaitMs = INTRO_WAIT_MS, varied = false } = {}) {
+export function createAnnouncer({ cooldownMs = ANNOUNCE_COOLDOWN_MS, personCooldownMs = EMOTION_UPDATE_INTERVAL_MS, introWaitMs = INTRO_WAIT_MS, varied = false } = {}) {
   let lastSpoke = -Infinity;
   let lastKind = null;
   let lastTrack = null;
   let leaves = [];
+  // What we've said about each PERSON (by letter), shared by all of their tracks. The
+  // tracker often hands the same person to a new track (a blink, a quick turn); without
+  // this, every handover would forget their last expression and restart their timer.
+  const byLetter = new Map();
+  const newAnn = (now) => ({ appearedAt: now, introduced: false, cues: new Set() });
 
   /**
    * Call every frame. Returns a sentence to speak, or null.
@@ -96,10 +101,24 @@ export function createAnnouncer({ cooldownMs = ANNOUNCE_COOLDOWN_MS, personCoold
    */
   function tick(visible, events, now, { speaking = false } = {}) {
     for (const e of events) {
-      if (e.type === 'appeared') e.track.state.ann = { appearedAt: now, introduced: false, cues: new Set() };
+      if (e.type === 'appeared') e.track.state.ann ??= newAnn(now);
       if (e.type === 'left' && e.track.state.ann?.introduced) leaves.push({ zone: horizontalZone(e.track.box), letter: e.track.state.person?.letter, at: now });
     }
-    leaves = leaves.filter((l) => now - l.at < 6000); // stale news isn't worth saying
+
+    // Link each track to its person's shared memory (done every frame, even while speaking).
+    for (const t of visible) {
+      const L = t.state.person?.letter;
+      if (!L) continue;
+      const shared = byLetter.get(L);
+      if (shared) t.state.ann = shared;
+      else byLetter.set(L, (t.state.ann ??= newAnn(now)));
+    }
+
+    // "Has gone" only for people really gone: not someone still on screen under a new
+    // track. Once really gone, forget what we said, so a return is announced afresh.
+    const onScreen = new Set(visible.map((t) => t.state.person?.letter).filter(Boolean));
+    leaves = leaves.filter((l) => now - l.at < LEAVE_MAX_WAIT_MS && !(l.letter && onScreen.has(l.letter)));
+    for (const l of leaves) if (l.letter) byLetter.delete(l.letter);
 
     // Forget cues that ended, so they can be announced again later.
     for (const t of visible) {
@@ -119,30 +138,47 @@ export function createAnnouncer({ cooldownMs = ANNOUNCE_COOLDOWN_MS, personCoold
       const cues = t.state.cues || {};
 
       if (!a.introduced) {
+        if (t.state.person?.resumed) {
+          // Same person picked up by a new track after a quick move: carry on silently.
+          a.introduced = true;
+          a.lastAt = now;
+          a.emotionKey = emo?.key;
+          continue;
+        }
         if ((emo && t.state.person) || now - a.appearedAt > introWaitMs) consider(3, () => intro(t, visible));
         continue;
       }
 
       const newCues = GESTURE_CUES.filter((c) => cues[c] && !a.cues.has(c));
       const emoChanged = emo && emo.key !== a.emotionKey;
-      const recentlyDescribed = now - (a.lastAt ?? -Infinity) < personCooldownMs;
-
-      if (recentlyDescribed) continue;
-      if (emoChanged) consider(2, () => update(t, visible, newCues, true));
-      else if (newCues.length) consider(1.5, () => update(t, visible, newCues, false));
+      // Each person's expression is checked about every EMOTION_UPDATE_INTERVAL_MS.
+      const waited = now - (a.lastAt ?? -Infinity);
+      if (waited < personCooldownMs) continue;
+      // Among several people with news, the one who has waited longest goes first.
+      const fairness = Math.min(waited, 60000) / 1e6;
+      if (emoChanged) consider(2 + fairness, () => update(t, visible, newCues, true));
+      else if (newCues.length) consider(1.5 + fairness, () => update(t, visible, newCues, false));
     }
 
-    if (leaves.length) consider(1, () => {
-      const l = leaves.shift();
-      if (l.letter) return pick('leave', [`Person ${l.letter} has gone.`, `Person ${l.letter} left.`, `Person ${l.letter} is out of view now.`], varied);
-      return l.zone === 'center' ? 'The person in front of you has gone.' : `The person on your ${l.zone} has gone.`;
-    });
+    // Someone leaving is always said (it waits for a gap in speech), before expression updates.
+    if (leaves.length) consider(2.5, () => sayLeaves());
 
     if (!best) return null;
     lastSpoke = now;
-    lastKind = best.prio === 3 ? 'intro' : best.prio === 1 ? 'leave' : 'update';
+    lastKind = best.prio === 3 ? 'intro' : best.prio === 2.5 ? 'leave' : 'update';
     lastTrack = null;
     return best.make();
+
+    function sayLeaves() {
+      const all = leaves.splice(0);
+      const named = all.filter((l) => l.letter).map((l) => `Person ${l.letter}`);
+      const unnamed = all.filter((l) => !l.letter);
+      const parts = [];
+      if (named.length === 1) parts.push(pick('leave', [`${named[0]} has gone.`, `${named[0]} left.`, `${named[0]} is out of view now.`], varied));
+      else if (named.length > 1) parts.push(`${named.slice(0, -1).join(', ')} and ${named[named.length - 1]} have gone.`);
+      for (const l of unnamed) parts.push(l.zone === 'center' ? 'The person in front of you has gone.' : `The person on your ${l.zone} has gone.`);
+      return parts.join(' ');
+    }
 
     function remember(t) {
       lastTrack = t;

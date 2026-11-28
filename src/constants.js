@@ -98,7 +98,8 @@ export const FALLBACK_PROBS = { anger: 0.05, contempt: 0.05, disgust: 0.05, fear
 // * ANNOUNCEMENTS (what the app says, and when)
 // ---------------------------------------------------------------------------
 export const ANNOUNCE_COOLDOWN_MS = 2500; // minimum gap between any two automatic announcements
-export const PERSON_COOLDOWN_MS = 4000; // minimum gap between announcements about the same person (urgent cues skip this)
+export const EMOTION_UPDATE_INTERVAL_MS = 5000; // check each person's expression about this often; if it changed since last said, say it
+export const LEAVE_MAX_WAIT_MS = 30000; // "has gone" waits for a gap in speech, but is dropped if it's older than this
 export const INTRO_WAIT_MS = 1500; // wait up to this long for a new person's expression before introducing them anyway
 
 export const GESTURE_CUES = ['thumbsUp', 'thumbsDown'];

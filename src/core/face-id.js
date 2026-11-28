@@ -82,32 +82,56 @@ export function cosine(a, b) {
  * one past person, or not close enough to anyone, it's treated as someone new.
  */
 export function createFaceRegistry({ matchThreshold, margin, maxSamples }) {
-  const people = []; // { letter, sum: Float32Array | null, samples, present }
+  const people = []; // { letter, sum: Float32Array | null, samples, present, retired }
   let nextLetter = 0;
 
   const fingerprint = (p) => (p.sum ? normalize(p.sum) : null);
 
   /**
    * Who is this new face? emb: their fingerprint (length-1), or null if no good
-   * view of the face was available. Returns { letter, returning, score }.
+   * view of the face was available.
+   * visibleLetters: letters of the OTHER people on screen right now. Everyone else is a
+   * candidate, including someone whose old track only just dropped out (a fast move can
+   * make the tracker start a new track for the same person; that's not someone new).
+   * Returns { letter, returning, resumed, score, runnerUp }:
+   *   returning: matched someone seen before
+   *   resumed:   ...who was still counted as here (so: same person, say nothing)
    */
-  function identify(emb) {
+  function identify(emb, { visibleLetters = [] } = {}) {
+    let best = null, second = null;
     if (emb) {
       const scored = people
-        .filter((p) => !p.present && p.sum)
+        .filter((p) => !p.retired && p.sum && !visibleLetters.includes(p.letter))
         .map((p) => ({ p, score: cosine(emb, fingerprint(p)) }))
         .sort((x, y) => y.score - x.score);
-      const [best, second] = scored;
-      if (best && best.score >= matchThreshold && (!second || best.score - second.score >= margin)) {
-        best.p.present = true;
-        addSample(best.p.letter, emb);
-        return { letter: best.p.letter, returning: true, score: best.score };
+      [best, second] = scored;
+      if (best && best.score >= matchThreshold) {
+        const clear = !second || best.score - second.score >= margin;
+        // Two candidates that also match EACH OTHER are one person recorded twice
+        // (an earlier miss). Merge them instead of refusing to choose, or every later
+        // return would fail the same way.
+        const duplicate = second && !clear && cosine(fingerprint(best.p), fingerprint(second.p)) >= matchThreshold;
+        if (clear || duplicate) {
+          if (duplicate) merge(best.p, second.p);
+          const resumed = best.p.present;
+          best.p.present = true;
+          addSample(best.p.letter, emb);
+          return { letter: best.p.letter, returning: true, resumed, score: best.score, runnerUp: second?.score ?? null };
+        }
       }
     }
     const letter = PERSON_LETTERS[nextLetter++ % PERSON_LETTERS.length];
-    people.push({ letter, sum: null, samples: 0, present: true });
+    people.push({ letter, sum: null, samples: 0, present: true, retired: false });
     if (emb) addSample(letter, emb);
-    return { letter, returning: false, score: null };
+    return { letter, returning: false, resumed: false, score: best?.score ?? null, runnerUp: second?.score ?? null };
+  }
+
+  /** Fold a duplicate record into the real one; the duplicate stops competing. */
+  function merge(into, dup) {
+    into.sum = into.sum.map((v, i) => v + dup.sum[i]);
+    into.samples += dup.samples;
+    dup.retired = true;
+    dup.present = false;
   }
 
   /** Add another good view of someone's face (makes later matching more reliable). */

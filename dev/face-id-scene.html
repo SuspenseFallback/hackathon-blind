@@ -38,8 +38,13 @@ try {
         if (s.person) faces.addSample(s.person.letter, r.embedding);
       });
     }
-    if (!s.person && (s.fingerprint || now - t.firstSeen >= C.FACE_ID_WAIT_MS)) s.person = faces.identify(s.fingerprint ?? null);
+    if (!s.person && (s.fingerprint || now - t.firstSeen >= C.FACE_ID_WAIT_MS)) {
+      const visibleLetters = current.filter((o) => o !== t && o.state.person).map((o) => o.state.person.letter);
+      s.person = faces.identify(s.fingerprint ?? null, { visibleLetters });
+      log(`  [face-id] Person ${s.person.letter}: ${s.person.resumed ? 'same person, new track' : s.person.returning ? 'came back' : 'new'} (best ${s.person.score?.toFixed(2) ?? '-'}, runner-up ${s.person.runnerUp?.toFixed(2) ?? '-'})`);
+    }
   }
+  let current = [];
   let ts = 1;
   async function run(label, img, ms, h, cx) {
     show(img, h, cx);
@@ -49,12 +54,26 @@ try {
       const now = performance.now();
       const { faces: f } = detectPeople(vision, cam, ts++);
       const { visible, events } = tracker.update(f.map((x) => ({ box: boxFromLandmarks(x.landmarks), ...x })), now);
-      for (const e of events) if (e.type === 'left' && e.track.state.person) faces.left(e.track.state.person.letter);
+      for (const e of events) {
+        const letter = e.type === 'left' && e.track.state.person?.letter;
+        if (letter && !visible.some((t) => t.state.person?.letter === letter)) faces.left(letter);
+      }
+      current = visible;
       for (const t of visible) { updateIdentity(t, now); t.state.emotion ??= { key: 'neutral', phrase: 'calm' }; t.state.cues ??= {}; }
       const text = announcer.tick(visible, events, now, {});
       if (text) log(`  says: "${text}"` + (announcer.lastTrack?.state.person?.score ? `  (match score ${announcer.lastTrack.state.person.score.toFixed(2)})` : ''));
       await new Promise((r) => setTimeout(r, 66));
     }
+  }
+  const sceneParam = new URLSearchParams(location.search).get('scene');
+  if (sceneParam === 'jump') {
+    // Same person, never leaves, but moves fast (leaning / shifting in a chair).
+    await run('Person 1 sits on the left', imgA, 4000, 500, 0.3);
+    await run('Person 1 quickly moves to the right (still in view)', imgA, 4000, 500, 0.7);
+    await run('Person 1 quickly moves back', imgA, 4000, 500, 0.3);
+    log('\nregistry: ' + faces.people.map((p) => `${p.letter}(${p.samples} views, ${p.present ? 'present' : 'gone'})`).join(', '));
+    log('DONE');
+    throw 'stop';
   }
   await run('Person 1 walks in', imgA, 4000, 600, 0.5);
   await run('Person 1 leaves', null, 3500);
@@ -63,5 +82,5 @@ try {
   await run('Someone else walks in', imgB, 4000, 600, 0.6);
   log('\nregistry: ' + faces.people.map((p) => `${p.letter}(${p.samples} views)`).join(', '));
   log('DONE');
-} catch (e) { log('ERROR ' + e.stack); }
+} catch (e) { if (e !== 'stop') log('ERROR ' + e.stack); }
 </script></body></html>

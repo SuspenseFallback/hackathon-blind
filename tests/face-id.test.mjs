@@ -49,7 +49,7 @@ test('fake fingerprints behave like real ones (same person high, others low)', (
 
 test('someone who leaves and comes back gets their letter back', () => {
   const r = reg();
-  assert.deepEqual(r.identify(view(person(1))), { letter: 'A', returning: false, score: null });
+  assert.deepEqual(r.identify(view(person(1))), { letter: 'A', returning: false, resumed: false, score: null, runnerUp: null });
   assert.equal(r.identify(view(person(2))).letter, 'B');
   r.left('A');
   const back = r.identify(view(person(1), 0.03, 5));
@@ -70,24 +70,25 @@ test('a new face is not matched to someone who left', () => {
 test('people still in view are never matched (two people can\'t be the same person)', () => {
   const r = reg();
   r.identify(view(person(1)));
-  assert.equal(r.identify(view(person(1), 0.03, 9)).letter, 'B'); // A is present, so this is someone else
+  assert.equal(r.identify(view(person(1), 0.03, 9), { visibleLetters: ['A'] }).letter, 'B'); // A is on screen, so this is someone else
 });
 
-test('no guessing when a face is close to two people who left', () => {
+test('no guessing when a face is about equally close to two different people who left', () => {
   const r = reg();
-  const twinish = person(4);
-  r.identify(view(twinish, 0.01, 1));
-  r.identify(view(twinish, 0.01, 2));
+  r.identify(view(person(1), 0.01, 1)); // A
+  r.identify(view(person(2), 0.01, 2)); // B (a different person: A and B don't match each other)
   r.left('A');
   r.left('B');
-  const x = r.identify(view(twinish, 0.01, 3));
-  assert.equal(x.returning, false);
+  const between = normalize(person(1).map((v, i) => v + person(2)[i])); // looks equally like A and B
+  const x = r.identify(between);
+  assert.ok(x.score >= 0.45 && x.runnerUp >= 0.45, 'it does match both');
+  assert.equal(x.returning, false); // ...but it won't guess which
   assert.equal(x.letter, 'C');
 });
 
 test('no good view (no fingerprint) means a new letter; samples are capped', () => {
   const r = reg();
-  assert.deepEqual(r.identify(null), { letter: 'A', returning: false, score: null });
+  assert.deepEqual(r.identify(null), { letter: 'A', returning: false, resumed: false, score: null, runnerUp: null });
   for (let i = 0; i < 10; i++) r.addSample('A', view(person(1), 0.03, i));
   assert.equal(r.people[0].samples, 5);
   r.left('A');
@@ -98,4 +99,45 @@ test('announcer says "Person A is back"', () => {
   const ann = createAnnouncer();
   const t = { id: 1, box: { x: 0.05, y: 0.3, w: 0.15, h: 0.18 }, state: { person: { letter: 'A', returning: true }, emotion: { key: 'happy', phrase: 'happy' }, cues: {} } };
   assert.equal(ann.tick([t], [{ type: 'appeared', track: t }], 0), 'Person A is back, on your left. They look happy.');
+});
+
+// --- fast movement (tracker hands the same person to a new track) -------------
+test('same person on a new track (old one not gone yet) keeps their letter, silently', () => {
+  const r = reg();
+  r.identify(view(person(1), 0.03, 1)); // A, still "present" (old track lingering)
+  const again = r.identify(view(person(1), 0.03, 2), { visibleLetters: [] }); // A's old track isn't on screen
+  assert.equal(again.letter, 'A');
+  assert.equal(again.returning, true);
+  assert.equal(again.resumed, true);
+});
+
+test('someone else on screen is still never matched', () => {
+  const r = reg();
+  r.identify(view(person(1), 0.03, 1));
+  const other = r.identify(view(person(1), 0.03, 2), { visibleLetters: ['A'] }); // A is visibly on screen
+  assert.equal(other.letter, 'B');
+});
+
+test('a duplicate from an earlier miss is merged instead of creating more letters', () => {
+  const r = reg();
+  r.identify(view(person(1), 0.01, 1)); // A
+  r.identify(view(person(1), 0.01, 2), { visibleLetters: ['A'] }); // B: same face, recorded twice (the old bug)
+  r.left('A');
+  r.left('B');
+  const back = r.identify(view(person(1), 0.01, 3));
+  assert.equal(back.returning, true); // not "C"
+  assert.ok(['A', 'B'].includes(back.letter));
+  assert.equal(r.people.filter((p) => p.retired).length, 1);
+  r.left(back.letter);
+  assert.equal(r.identify(view(person(1), 0.01, 4)).letter, back.letter); // and it stays fixed afterwards
+});
+
+test('announcer: no "has gone" for someone still on screen; resumed tracks stay silent', () => {
+  const ann = createAnnouncer();
+  const box = (x) => ({ x, y: 0.3, w: 0.15, h: 0.18 });
+  const oldT = { id: 1, box: box(0.1), state: { person: { letter: 'A' }, emotion: { key: 'happy', phrase: 'happy' }, cues: {} } };
+  ann.tick([oldT], [{ type: 'appeared', track: oldT }], 0);
+  const newT = { id: 2, box: box(0.7), state: { person: { letter: 'A', returning: true, resumed: true }, emotion: { key: 'happy', phrase: 'happy' }, cues: {} } };
+  assert.equal(ann.tick([newT], [{ type: 'appeared', track: newT }, { type: 'left', track: oldT }], 5000), null);
+  assert.equal(ann.tick([newT], [], 9000), null);
 });

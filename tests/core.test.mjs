@@ -49,12 +49,13 @@ test('announcer: intro, emotion change, thumb cue, cooldown, leaving', () => {
   assert.equal(s, 'Someone is on your left, nearby. They look calm.');
   t.state.emotion = { key: 'happy', phrase: 'happy' };
   assert.equal(ann.tick([t], [], 2600), null, 'global cooldown');
-  assert.equal(ann.tick([t], [], 5700), 'The person on your left now looks happy.');
+  assert.equal(ann.tick([t], [], 5700), null, 'checked about every 5s per person');
+  assert.equal(ann.tick([t], [], 6600), 'The person on your left now looks happy.');
   assert.equal(ann.tick([t], [], 9000), null, 'nothing changed');
   t.state.cues = { thumbsUp: true };
   assert.equal(ann.tick([t], [], 9100), null, 'person cooldown');
-  assert.equal(ann.tick([t], [], 10000), 'The person on your left is giving a thumbs-up.');
-  assert.equal(ann.tick([t], [], 10900), null, 'already announced');
+  assert.equal(ann.tick([t], [], 11700), 'The person on your left is giving a thumbs-up.');
+  assert.equal(ann.tick([t], [], 12600), null, 'already announced');
   assert.equal(ann.tick([], [{ type: 'left', track: t }], 20000), 'The person on your left has gone.');
 });
 
@@ -218,7 +219,7 @@ test('varied announcements stay grammatical', () => {
     t.state.emotion = { key: 'happy', phrase: 'happy' };
     seen.add(ann.tick([t], [], 5000));
     t.state.cues = { thumbsUp: true };
-    seen.add(ann.tick([t], [], 9000));
+    seen.add(ann.tick([t], [], 10000));
   }
   const all = [...seen];
   for (const s of all) assert.match(s, /^[A-Z].*\.$/, s); // capitalised, ends with a full stop
@@ -236,4 +237,42 @@ test('varied announcements stay grammatical', () => {
     if (s) assert.match(s, /thumbs-down/);
     u.state.cues = k % 2 ? { thumbsDown: true } : {};
   }
+});
+
+// --- per-person memory and reliable leaves -------------------------------------
+test('a track handover keeps what was said about the person (letter-based memory)', () => {
+  const ann = createAnnouncer();
+  const a1 = { id: 1, box: box(0.1), state: { person: { letter: 'A' }, emotion: { key: 'neutral', phrase: 'calm' }, cues: {} } };
+  assert.match(ann.tick([a1], [{ type: 'appeared', track: a1 }], 0), /Person A/);
+  // Same person, new track (tracker lost them briefly), same expression: nothing to say.
+  const a2 = { id: 2, box: box(0.12), state: { person: { letter: 'A', returning: true, resumed: true }, emotion: { key: 'neutral', phrase: 'calm' }, cues: {} } };
+  assert.equal(ann.tick([a2], [{ type: 'appeared', track: a2 }, { type: 'left', track: a1 }], 3000), null);
+  a2.state.emotion = { key: 'happy', phrase: 'happy' };
+  assert.equal(ann.tick([a2], [], 5000), 'Person A, on your left, now looks happy.'); // timer not restarted by the handover
+});
+
+test('leaves are always said: they wait out speech, beat expression news, and combine', () => {
+  const ann = createAnnouncer();
+  const a = { id: 1, box: box(0.1), state: { person: { letter: 'A' }, emotion: { key: 'neutral', phrase: 'calm' }, cues: {} } };
+  const b = { id: 2, box: box(0.7), state: { person: { letter: 'B' }, emotion: { key: 'neutral', phrase: 'calm' }, cues: {} } };
+  ann.tick([a], [{ type: 'appeared', track: a }], 0);
+  ann.tick([a, b], [{ type: 'appeared', track: b }], 3000);
+  const c = { id: 3, box: box(0.4), state: { person: { letter: 'C' }, emotion: { key: 'happy', phrase: 'happy' }, cues: {} } };
+  ann.tick([a, b, c], [{ type: 'appeared', track: c }], 6000); // C introduced
+  c.state.emotion = { key: 'sad', phrase: 'a little down' }; // C also has news...
+  // A and B leave while the app is still talking for 10 seconds.
+  assert.equal(ann.tick([c], [{ type: 'left', track: a }, { type: 'left', track: b }], 12000, { speaking: true }), null);
+  assert.equal(ann.tick([c], [], 20000, { speaking: true }), null);
+  // ...still said afterwards, combined, and before C's expression news.
+  assert.equal(ann.tick([c], [], 22000), 'Person A and Person B have gone.');
+  assert.equal(ann.tick([c], [], 25000), 'Person C, in front of you, now looks a little down.');
+});
+
+test('someone who left and came back is introduced again', () => {
+  const ann = createAnnouncer();
+  const a = { id: 1, box: box(0.1), state: { person: { letter: 'A' }, emotion: { key: 'neutral', phrase: 'calm' }, cues: {} } };
+  ann.tick([a], [{ type: 'appeared', track: a }], 0);
+  assert.equal(ann.tick([], [{ type: 'left', track: a }], 5000), 'Person A has gone.');
+  const back = { id: 2, box: box(0.6), state: { person: { letter: 'A', returning: true }, emotion: { key: 'happy', phrase: 'happy' }, cues: {} } };
+  assert.equal(ann.tick([back], [{ type: 'appeared', track: back }], 9000), 'Person A is back, on your right. They look happy.');
 });

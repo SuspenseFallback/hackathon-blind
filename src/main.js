@@ -180,7 +180,8 @@ const tracker = createTracker();
 const announcer = createAnnouncer({ varied: VOICE.varied });
 // Person A, B, C... With face recognition on, someone who leaves and comes back
 // gets their old letter back. Fingerprints live in memory only (never stored or sent).
-const faces = createFaceRegistry({ matchThreshold: FACE_ID_MATCH_THRESHOLD, margin: FACE_ID_MARGIN, maxSamples: FACE_ID_MAX_SAMPLES });
+// (Named faceRegistry, not `faces`: the main loop has a local `faces` = detected faces.)
+const faceRegistry = createFaceRegistry({ matchThreshold: FACE_ID_MATCH_THRESHOLD, margin: FACE_ID_MARGIN, maxSamples: FACE_ID_MAX_SAMPLES });
 
 // * 2. Tap anywhere to start.
 startScreen.addEventListener('click', async () => {
@@ -359,7 +360,10 @@ function say(text, { interrupt = false, source = 'offline' } = {}) {
   caption.textContent = text;
   caption.dataset.source = source;
   announcer.markSpoken(clock());
-  if (!cartesiaEnabled) return speak(text, { interrupt });
+  if (!cartesiaEnabled) {
+    speak(text, { interrupt });
+    return true; // said (speak() itself returns nothing; callers rely on true/false here)
+  }
   if (interrupt) stopSpeaking();
   cartesiaTts.speak(text, { interrupt }).catch((error) => {
     if (error.name === 'AbortError' || !cartesiaEnabled || listening) return;
@@ -446,7 +450,12 @@ function loop(frameTime) {
   const detections = faces.map((f) => ({ box: boxFromLandmarks(f.landmarks), ...f }));
 
   const { visible: v, events } = tracker.update(detections, now);
-  for (const e of events) if (e.type === 'left' && e.track.state.person) faces.left(e.track.state.person.letter);
+  // A track ended. Only mark the person as gone if no other track on screen has their
+  // letter (a fast move can hand the same person over to a new track).
+  for (const e of events) {
+    const letter = e.type === 'left' && e.track.state.person?.letter;
+    if (letter && !v.some((t) => t.state.person?.letter === letter)) faceRegistry.left(letter);
+  }
   visible = v;
 
   for (const t of visible) {
@@ -478,12 +487,25 @@ function updateIdentity(t, now) {
     faceId.embed(video, t.det.landmarks).then((r) => {
       if (!r) return; // busy, or not a good enough view this time
       s.fingerprint = r.embedding;
-      if (s.person) faces.addSample(s.person.letter, r.embedding);
+      if (s.person) faceRegistry.addSample(s.person.letter, r.embedding);
     });
   }
   if (!s.person && (s.fingerprint || !faceId || now - t.firstSeen >= FACE_ID_WAIT_MS)) {
-    s.person = faces.identify(s.fingerprint ?? null);
+    const visibleLetters = visible.filter((o) => o !== t && o.state.person).map((o) => o.state.person.letter);
+    s.person = faceRegistry.identify(s.fingerprint ?? null, { visibleLetters });
+    logIdentity(s.person, Boolean(s.fingerprint));
   }
+}
+
+// Console log of every face-recognition decision, with scores, for tuning
+// FACE_ID_MATCH_THRESHOLD / FACE_ID_MARGIN on real faces (open the browser console).
+function logIdentity(p, hadFingerprint) {
+  const f = (x) => (x == null ? '-' : x.toFixed(2));
+  const what = !hadFingerprint ? 'new (no good view of the face yet)'
+    : p.resumed ? 'same person, new track (said nothing)'
+    : p.returning ? 'came back'
+    : 'new';
+  console.info(`[face-id] Person ${p.letter}: ${what} · best match ${f(p.score)} · runner-up ${f(p.runnerUp)} · threshold ${FACE_ID_MATCH_THRESHOLD}`);
 }
 
 // Runs the emotion model on whichever person has waited longest.
