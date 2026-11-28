@@ -14,6 +14,11 @@ export const FEATURES = {
   // * Online: Gemini answers from the camera frame. Offline: a simpler on-device answer.
   // * ON: hold = ask, double tap = pause. OFF: hold = pause (no double tap).
   voiceQuestions: true,
+
+  // * FACE RECOGNITION: recognises someone who leaves and comes back ("Person A is back").
+  // * Fully on-device; face fingerprints stay in memory only, are never sent anywhere,
+  // * and are forgotten when the app closes. OFF: everyone who appears gets a new letter.
+  faceRecognition: true,
 };
 
 // * Spoken wording. The voice itself is the phone's default (set in system settings).
@@ -46,6 +51,23 @@ export const TRACK_CONFIRM_MS = 400; // someone must be seen this long before th
 export const TRACK_LOST_MS = 1200; // after this long out of view, a person has "gone"
 export const TRACK_GRACE_MS = 300; // a not-yet-confirmed face may flicker out this long without being dropped
 export const PERSON_LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'; // labels for Person A, B, C...
+
+// ---------------------------------------------------------------------------
+// * FACE RECOGNITION (SFace "face fingerprints", see FEATURES.faceRecognition)
+// ---------------------------------------------------------------------------
+
+// ! Matching: when is it "the same person"?
+export const FACE_ID_MATCH_THRESHOLD = 0.45; // how alike two fingerprints must be (0..1). SFace's own "same person" line is 0.363; higher = fewer wrong matches
+export const FACE_ID_MARGIN = 0.08; // the best match must beat the second-best by this much, or we don't guess
+export const FACE_ID_MAX_SAMPLES = 5; // up to this many good views of each face are averaged into their fingerprint
+
+// ! Only use good views of a face (bad views give unreliable fingerprints)
+export const FACE_ID_MIN_EYE_PX = 28; // eyes must be at least this many camera pixels apart (roughly within 2m)
+export const FACE_ID_MAX_TURN = 0.25; // how far the head may be turned (0 = facing the camera, ~0.5 = side-on)
+
+// ! Timing
+export const FACE_ID_WAIT_MS = 1200; // wait up to this long for a good view before deciding who a new person is
+export const FACE_ID_SAMPLE_INTERVAL_MS = 300; // take a fingerprint of each person at most this often
 
 // ---------------------------------------------------------------------------
 // * EMOTIONS
@@ -163,6 +185,9 @@ export const EMOTION_COLORS = {
 // ---------------------------------------------------------------------------
 // MediaPipe body (pose) landmark numbers.
 export const POSE_LANDMARKS = { NOSE: 0, L_EAR: 7, R_EAR: 8, L_SH: 11, R_SH: 12, L_WR: 15, R_WR: 16 };
+// MediaPipe face mesh points used to line faces up for recognition (iris centres,
+// nose tip, mouth corners). Order within each pair doesn't matter (sorted left/right).
+export const FACE_MESH_POINTS = { EYE_A: 468, EYE_B: 473, NOSE_TIP: 1, MOUTH_A: 61, MOUTH_B: 291 };
 // MediaPipe hand landmark number used to match a recognized gesture to a pose.
 export const HAND_LANDMARKS = { WRIST: 0 };
 
@@ -171,3 +196,8 @@ export const EMOTION_LABELS = ['anger', 'contempt', 'disgust', 'fear', 'happines
 export const EMOTION_INPUT_SIZE = 224; // the model looks at 224x224 face images
 export const EMOTION_INPUT_MEAN = [0.485, 0.456, 0.406]; // colour normalisation it was trained with (ImageNet)
 export const EMOTION_INPUT_STD = [0.229, 0.224, 0.225];
+
+// SFace face recognition model: the standard 112x112 face layout it expects
+// (left eye, right eye, nose tip, left mouth corner, right mouth corner), from OpenCV.
+export const FACE_ID_INPUT_SIZE = 112;
+export const FACE_ID_TEMPLATE = [[38.2946, 51.6963], [73.5318, 51.5014], [56.0252, 71.7366], [41.5493, 92.3655], [70.7299, 92.2041]];

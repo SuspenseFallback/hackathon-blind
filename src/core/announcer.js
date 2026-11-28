@@ -162,6 +162,13 @@ export function createAnnouncer({ cooldownMs = ANNOUNCE_COOLDOWN_MS, personCoold
         const who = all.length > 1 ? 'Someone else is' : 'Someone is';
         return `${who} ${where}, ${distanceBand(t.box)}. ${desc}`;
       }
+      if (p.returning) {
+        return pick('back', [
+          `Person ${p.letter} is back, ${where}. ${desc}`,
+          `Person ${p.letter}'s back, ${where}. ${desc}`,
+          `Looks like Person ${p.letter} is back, ${where}. ${desc}`,
+        ], varied);
+      }
       return pick('new', [
         `Someone new is ${where}. I'll call them Person ${p.letter}. ${desc}`,
         `There's someone new ${where}. Let's call them Person ${p.letter}. ${desc}`,

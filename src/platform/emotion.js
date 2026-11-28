@@ -1,18 +1,7 @@
 // Facial emotion classifier: HSEmotion / EmotiEffLib `enet_b0_8_best_afew`
 // (EfficientNet-B0 trained on AffectNet). Runs on-device with ONNX Runtime Web.
-// 'ort-wasm-extern' (alias in vite.config.js) = ONNX Runtime that loads its small
-// loader (.mjs) and binary (.wasm) from /ort/ instead of bundling them. Needed for
-// the production build: ORT's helper threads load that loader file; with the
-// bundled variant they'd load the whole app bundle and crash ("document is not defined").
-import * as ort from 'ort-wasm-extern';
-import { EMOTION_LABELS, EMOTION_INPUT_SIZE, EMOTION_INPUT_MEAN, EMOTION_INPUT_STD, EMOTION_THREADS, EMOTION_FACE_PADDING } from '../constants.js';
-
-// Absolute URLs on purpose. In dev the loader is bundled (see vite.config.js), so only the .wasm is fetched.
-ort.env.wasm.wasmPaths = import.meta.env.DEV
-  ? { wasm: `${location.origin}/ort/ort-wasm-simd-threaded.wasm` }
-  : { mjs: `${location.origin}/ort/ort-wasm-simd-threaded.mjs`, wasm: `${location.origin}/ort/ort-wasm-simd-threaded.wasm` };
-ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(EMOTION_THREADS, navigator.hardwareConcurrency || 2) : 1;
-
+import { ort, runExclusive } from './ort.js';
+import { EMOTION_LABELS, EMOTION_INPUT_SIZE, EMOTION_INPUT_MEAN, EMOTION_INPUT_STD, EMOTION_FACE_PADDING } from '../constants.js';
 
 export async function createEmotionModel(url = '/models/enet_b0_8_best_afew.onnx') {
   const session = await ort.InferenceSession.create(url, {
@@ -54,7 +43,7 @@ export async function createEmotionModel(url = '/models/enet_b0_8_best_afew.onnx
         input[plane + i] = (px[j + 1] / 255 - EMOTION_INPUT_MEAN[1]) / EMOTION_INPUT_STD[1];
         input[2 * plane + i] = (px[j + 2] / 255 - EMOTION_INPUT_MEAN[2]) / EMOTION_INPUT_STD[2];
       }
-      const out = await session.run({ [inputName]: new ort.Tensor('float32', input, [1, 3, EMOTION_INPUT_SIZE, EMOTION_INPUT_SIZE]) });
+      const out = await runExclusive(() => session.run({ [inputName]: new ort.Tensor('float32', input, [1, 3, EMOTION_INPUT_SIZE, EMOTION_INPUT_SIZE]) }));
       const logits = out[outputName].data;
 
       // softmax
