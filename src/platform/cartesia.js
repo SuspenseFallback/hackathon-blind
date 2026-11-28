@@ -1,3 +1,5 @@
+import { encodeWav } from './recorder.js';
+
 function accessHeaders() {
   const code = localStorage.getItem('access-code');
   return code ? { 'x-access-code': code } : {};
@@ -10,6 +12,27 @@ export function createCartesiaTts({ playbackRate = 1 } = {}) {
   let activeController = null;
   let activeAudio = null;
   let activeFinish = null;
+
+  // ONE audio element, reused for every sentence. iPhone Safari only lets an audio
+  // element play sound if that element was first started inside a tap; a new
+  // `Audio()` created later (after the network request) is blocked with
+  // NotAllowedError. So unlock() plays a short silence on it from the start tap,
+  // and every sentence afterwards plays through that same, already-allowed element.
+  // (Android and desktop browsers allow it either way.)
+  const audio = typeof Audio === 'undefined' ? null : new Audio();
+  if (audio) {
+    audio.preload = 'auto';
+    audio.setAttribute('playsinline', '');
+  }
+  let silentUrl = null;
+
+  /** Call from inside a tap (start screen, the Cartesia switch). Safe to call often. */
+  function unlock() {
+    if (!audio || activeAudio) return; // already playing speech: it's unlocked
+    silentUrl ??= `data:audio/wav;base64,${encodeWav(new Float32Array(800), 8000)}`; // 0.1 s of silence
+    audio.src = silentUrl;
+    audio.play().catch(() => {}); // only the tap matters; nothing to report if it fails
+  }
 
   async function checkAvailability() {
     try {
@@ -66,9 +89,12 @@ export function createCartesiaTts({ playbackRate = 1 } = {}) {
 
   function playBlob(blob) {
     const url = URL.createObjectURL(blob);
-    const audio = new Audio(url);
-    audio.preservesPitch = true; // faster, not higher-pitched
+    audio.src = url;
+    // A new src resets the speed, so set it every time (faster, but not higher-pitched).
+    audio.defaultPlaybackRate = playbackRate;
     audio.playbackRate = playbackRate;
+    audio.preservesPitch = true;
+    audio.webkitPreservesPitch = true; // older Safari
     activeAudio = audio;
 
     return new Promise((resolve, reject) => {
@@ -99,20 +125,20 @@ export function createCartesiaTts({ playbackRate = 1 } = {}) {
     activeController = null;
 
     if (activeAudio) {
-      const audio = activeAudio;
       const finish = activeFinish;
       activeAudio = null;
       activeFinish = null;
+      finish?.(new DOMException('Speech interrupted', 'AbortError')); // detaches its handlers first
       audio.pause();
       audio.removeAttribute('src');
       audio.load();
-      finish?.(new DOMException('Speech interrupted', 'AbortError'));
     }
   }
 
   return {
     state,
     checkAvailability,
+    unlock,
     speak,
     stop,
     isSpeaking: () => state.pending > 0,
