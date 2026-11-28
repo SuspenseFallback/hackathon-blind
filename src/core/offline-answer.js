@@ -1,6 +1,6 @@
 // Answers spoken questions on-device, from what the local models know.
 // Used offline, and as the draft/fallback when Gemini is slow. Pure logic.
-import { positionOf, describePerson, summarize } from './announcer.js';
+import { positionOf, describePerson, summarize, viewPhrase } from './announcer.js';
 
 /** Which people the question is about. */
 export function findTargets(question, visible) {
@@ -35,7 +35,11 @@ export function answerOffline(question, visible) {
     return summarize(visible);
   }
   if (/\b(feel|feeling|mood|happy|sad|angry|upset|annoyed|bored|ok|okay|emotion|seem|interested)\b/.test(q)) {
-    return about((t) => (t.state.emotion ? `looks ${t.state.emotion.phrase}` : "I can't read their expression yet"));
+    return about((t) => {
+      const view = viewPhrase(t);
+      if (view) return `${view}, so I can't see their expression`;
+      return t.state.emotion ? `looks ${t.state.emotion.phrase}` : "I can't read their expression yet";
+    });
   }
   return targets.length === visible.length ? summarize(visible) : about((t) => describePerson(t));
 }

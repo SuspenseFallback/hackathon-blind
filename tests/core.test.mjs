@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createTracker } from '../src/core/tracker.js';
-import { createAnnouncer, summarize, personName } from '../src/core/announcer.js';
+import { createAnnouncer, summarize, personName, describePerson } from '../src/core/announcer.js';
 import { describeEmotion, stabilize } from '../src/core/emotion-fusion.js';
 
 const box = (x, w = 0.15) => ({ x, y: 0.3, w, h: w * 1.2 });
@@ -351,4 +351,43 @@ test('concise wording: short automatic announcements', () => {
   const back = { id: 2, box: box(0.7), state: { person: { letter: 'A', returning: true }, emotion: { key: 'happy', phrase: 'happy' }, cues: {} } };
   ann.tick([back], [{ type: 'appeared', track: back }], 25000);
   assert.equal(ann.tick([back], [], 30000), 'Person A is back, on your right. They look happy.');
+});
+
+// --- people whose face can't be read (side profile, facing away) ------------------
+import { headFromPose } from '../src/core/body-head.js';
+
+const pt = (x, y, visibility = 0.9) => ({ x, y, visibility });
+function body({ nose = 0.9, lEar = 0.9, rEar = 0.9, shoulders = 0.9 } = {}) {
+  const p = [];
+  p[0] = pt(0.5, 0.3, nose); // nose
+  p[7] = pt(0.47, 0.29, lEar); // left ear
+  p[8] = pt(0.53, 0.29, rEar); // right ear
+  p[11] = pt(0.42, 0.42, shoulders); // left shoulder
+  p[12] = pt(0.58, 0.42, shoulders); // right shoulder
+  return p;
+}
+
+test('a head is found from the body when the face is turned to the side or away', () => {
+  const side = headFromPose(body({ rEar: 0.1 }));
+  assert.equal(side.view, 'side');
+  assert.equal(side.landmarks, null);
+  const c = { x: side.box.x + side.box.w / 2, y: side.box.y + side.box.h / 2 };
+  assert.ok(Math.abs(c.x - 0.485) < 0.05 && Math.abs(c.y - 0.3) < 0.05, `head box centred on the head: ${JSON.stringify(c)}`);
+  assert.ok(side.box.w > 0.05 && side.box.w < 0.2, `head-sized box: ${side.box.w}`);
+  assert.equal(headFromPose(body({ nose: 0.1 })).view, 'away');
+  assert.equal(headFromPose(body()).view, 'unclear');
+  assert.equal(headFromPose(body({ nose: 0.1, lEar: 0.1, rEar: 0.1 })), null, 'no head visible');
+  assert.equal(headFromPose(body({ shoulders: 0.1 })), null, 'no shoulders: likely not a person');
+});
+
+test('someone turned to the side is introduced and described without a guessed expression', () => {
+  const ann = createAnnouncer();
+  const t = { id: 1, box: box(0.05), state: { person: { letter: 'A' }, view: 'side', emotion: { key: 'happy', phrase: 'happy' }, cues: {} } };
+  assert.equal(ann.tick([t], [{ type: 'appeared', track: t }], 0), "Someone new is on your left. I'll call them Person A. They are turned to the side.");
+  assert.equal(summarize([t]), 'Person A is on your left, nearby. They are turned to the side.');
+  t.state.cues = { thumbsUp: true };
+  assert.equal(describePerson(t), 'is turned to the side and is giving a thumbs-up');
+  assert.equal(answerOffline('Is person A happy?', [t]), "Person A, on your left, is turned to the side, so I can't see their expression.");
+  const away = { box: box(0.7), state: { person: { letter: 'B' }, view: 'away', cues: {} } };
+  assert.equal(describePerson(away), 'is facing away');
 });

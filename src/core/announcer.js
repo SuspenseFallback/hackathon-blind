@@ -59,13 +59,28 @@ function joinClauses(list) {
   return `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`;
 }
 
+// Someone found from their body because their face can't be read (see core/body-head.js).
+const VIEW_PHRASES = {
+  side: ['is turned to the side', 'are turned to the side'],
+  away: ['is facing away', 'are facing away'],
+  unclear: ["is too far away to read their expression", "are too far away to read their expression"],
+};
+/** "is turned to the side" / "are turned to the side", or null if their face is visible. */
+export function viewPhrase(track, { they = false } = {}) {
+  const p = VIEW_PHRASES[track.state.view];
+  return p ? p[they ? 1 : 0] : null;
+}
+
 /**
  * One person's description. they=false: "looks happy and is giving a thumbs-up"
  * (for "The person on your left ..."); they=true: "look happy and are ..." (for "They ...").
+ * Someone whose face can't be seen: "is turned to the side" (no guessed expression).
  */
 export function describePerson(track, { they = false } = {}) {
-  const emo = track.state.emotion;
+  const view = viewPhrase(track, { they });
+  const emo = view ? null : track.state.emotion;
   const clauses = [];
+  if (view) clauses.push(view);
   if (emo) clauses.push(`${v(they, 'looks', 'look')} ${emo.phrase}`);
   clauses.push(...cueClauses(track.state.cues, { they }));
   return joinClauses(clauses) || v(they, 'is there', 'are there');
@@ -158,8 +173,10 @@ export function createAnnouncer({ intervalMs = ANNOUNCE_INTERVAL_MS, introWaitMs
     if (speaking || now < nextAt) return null;
 
     const intros = visible.filter((t) => !t.state.ann.introduced);
-    // A brand-new face: wait a moment until we know who they are and how they look.
-    if (intros.some((t) => (!t.state.emotion || !t.state.person) && now - t.state.ann.appearedAt <= introWaitMs)) return null;
+    // A brand-new face: wait a moment until we know who they are and how they look
+    // (someone turned away has no expression to wait for).
+    const ready = (t) => t.state.person && (t.state.emotion || t.state.view);
+    if (intros.some((t) => !ready(t) && now - t.state.ann.appearedAt <= introWaitMs)) return null;
     const updates = visible.filter((t) => {
       const a = t.state.ann;
       return a.introduced && ((t.state.emotion && t.state.emotion.key !== a.emotionKey) || a.seen.size);
